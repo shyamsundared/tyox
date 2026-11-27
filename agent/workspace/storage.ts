@@ -1,12 +1,10 @@
 import { GetObjectCommand, PutObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
 import type { Sandbox } from "e2b";
-import { PROJECT_ROOT } from "../config";
+import { IGNORED_PATTERNS, PROJECT_ROOT } from "../config";
 import { timeLeft } from "../utils";
 
 const ARCHIVE_PATH = "/tmp/tyox-project-snapshot.tar.gz";
 const TAR_TIMEOUT_MS = 90_000;
-// node_modules gets reinstalled and .env files should never be stored
-const EXCLUDED = ["node_modules", ".git", "dist", ".vite", "coverage", ".env", ".env.*", "*.log"];
 
 const bucket = process.env.S3_BUCKET;
 const prefix = process.env.S3_PREFIX || "tyox/projects";
@@ -30,7 +28,8 @@ export function isStorageEnabled(): boolean {
 export async function saveProjectSnapshot(sandbox: Sandbox, projectId: string, deadline: number) {
     if (!bucket) return;
 
-    const excludes = EXCLUDED.map((pattern) => `--exclude='${pattern}'`).join(" ");
+    // .git is not excluded on purpose: the snapshot carries the version history too
+    const excludes = IGNORED_PATTERNS.map((pattern) => `--exclude='${pattern}'`).join(" ");
     await sandbox.commands.run(`tar -czf ${ARCHIVE_PATH} ${excludes} -C ${PROJECT_ROOT} .`, {
         timeoutMs: timeLeft(deadline, TAR_TIMEOUT_MS),
     });
