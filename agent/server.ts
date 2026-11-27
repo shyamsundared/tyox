@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { FileNotFoundError } from "e2b";
 import express from "express";
 import type { Response } from "express";
 import { z } from "zod";
@@ -8,6 +9,7 @@ import { resumeAgent, startAgent } from "./loop/agent-loop";
 import { MODEL, RUN_TIMEOUT_MS } from "./config";
 import { loadPendingRun } from "./loop/pending-run";
 import { errorMessage } from "./utils";
+import { listProjectFiles, readProjectFile, ViewerPathError } from "./workspace/files";
 import { getProjectSandbox, installDependencies } from "./workspace/manager";
 import { startProjectPreview } from "./workspace/preview";
 import { saveProjectSnapshot } from "./workspace/storage";
@@ -23,6 +25,7 @@ const promptSchema = z.object({
     conversation_id: z.string().min(1).max(128),
     message: z.string().trim().min(1).max(20_000),
 });
+const filePathSchema = z.string().min(1).max(1024);
 const answerSchema = z.object({
     project_id: projectIdSchema,
     conversation_id: z.string().min(1).max(128),
@@ -103,6 +106,45 @@ app.post("/api/v1/agent/projects/:projectId/initialize", async (req, res) => {
         res.status(500).json({ error: "Could not initialize the project workspace." });
     } finally {
         runningProjects.delete(projectId);
+    }
+});
+
+// the code viewer only reads, so these don't take the project lock.
+// that way the user can look at the files while the agent is still working
+app.get("/api/v1/agent/projects/:projectId/files", async (req, res) => {
+    const parsed = projectIdSchema.safeParse(req.params.projectId);
+    if (!parsed.success) {
+        res.status(400).json({ error: "Invalid project id" });
+        return;
+    }
+    try {
+        res.json(await listProjectFiles(parsed.data));
+    } catch (error) {
+        console.error(`Could not list files for project ${parsed.data}:`, errorMessage(error));
+        res.status(500).json({ error: "Could not list the project files." });
+    }
+});
+
+app.get("/api/v1/agent/projects/:projectId/files/content", async (req, res) => {
+    const projectId = projectIdSchema.safeParse(req.params.projectId);
+    const path = filePathSchema.safeParse(req.query.path);
+    if (!projectId.success || !path.success) {
+        res.status(400).json({ error: "A project id and file path are required" });
+        return;
+    }
+    try {
+        res.json(await readProjectFile(projectId.data, path.data));
+    } catch (error) {
+        if (error instanceof ViewerPathError) {
+            res.status(400).json({ error: error.message });
+            return;
+        }
+        if (error instanceof FileNotFoundError) {
+            res.status(404).json({ error: "File not found" });
+            return;
+        }
+        console.error(`Could not read ${path.data} in project ${projectId.data}:`, errorMessage(error));
+        res.status(500).json({ error: "Could not read the file." });
     }
 });
 
