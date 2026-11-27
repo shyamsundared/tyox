@@ -10,6 +10,8 @@ const INSTALL_TIMEOUT_MS = 120_000;
 const CHECK_INSTALLED = "test -x node_modules/.bin/vite && test -x node_modules/.bin/tsc && echo installed || echo missing";
 
 const projectSandboxes = new Map<string, Sandbox>();
+// sandboxes that are being connected to or created right now
+const openingSandboxes = new Map<string, Promise<Sandbox>>();
 
 // bring back the saved project from s3, or start from the react template if it's a new one
 async function setupProjectFiles(sandbox: Sandbox, projectId: string) {
@@ -57,8 +59,19 @@ async function createSandbox(projectId: string): Promise<Sandbox> {
     return sandbox;
 }
 
-// server.ts only allows one run per project, so two calls can't race here
-export async function getProjectSandbox(projectId: string): Promise<Sandbox> {
+// the code viewer can ask for files while an agent run is opening the same sandbox. without this,
+// both callers would miss the cache and create two sandboxes. the second caller now waits for
+// the first caller's promise instead
+export function getProjectSandbox(projectId: string): Promise<Sandbox> {
+    const opening = openingSandboxes.get(projectId);
+    if (opening) return opening;
+
+    const request = openProjectSandbox(projectId).finally(() => openingSandboxes.delete(projectId));
+    openingSandboxes.set(projectId, request);
+    return request;
+}
+
+async function openProjectSandbox(projectId: string): Promise<Sandbox> {
     const cached = projectSandboxes.get(projectId);
     if (cached) {
         try {
