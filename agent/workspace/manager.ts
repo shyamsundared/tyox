@@ -1,6 +1,7 @@
 import { Sandbox, SandboxNotFoundError } from "e2b";
 import { PROJECT_ROOT } from "../config";
 import { timed, timeLeft } from "../utils";
+import { ensureRepo } from "./git";
 import { reactStarterFiles } from "./starter-files";
 import { restoreProjectSnapshot } from "./storage";
 
@@ -78,6 +79,7 @@ export async function getProjectSandbox(projectId: string): Promise<Sandbox> {
     }
 
     await sandbox.setTimeout(SANDBOX_TIMEOUT_MS);
+    await timed(projectId, "git setup", () => ensureRepo(sandbox));
     projectSandboxes.set(projectId, sandbox);
     return sandbox;
 }
