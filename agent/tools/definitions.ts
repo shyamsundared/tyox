@@ -4,7 +4,7 @@ import type { ToolDefinition } from "../types";
 export const BASH_TOOL: ToolDefinition = {
     type: "function",
     name: "Bash_Tool",
-    description: "Run a shell command in the current Vite + React + TypeScript project directory. Use this for inspecting files or other focused project tasks; do not replace the project with a standalone HTML page. Do not run the test suite or production build; Tyox runs both once after implementation.",
+    description: "Run a shell command in the current Vite + React + TypeScript project directory. Use this for inspecting files or other focused project tasks; do not replace the project with a standalone HTML page. Do not run the test suite or production build; Tyox runs both once after implementation. Do not run git; Tyox manages version history.",
     parameters: {
         type: Type.OBJECT,
         properties: {
