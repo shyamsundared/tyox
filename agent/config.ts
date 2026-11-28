@@ -9,6 +9,9 @@ export const PROJECT_ROOT = "/tmp/tyox-project";
 
 export const RUN_TIMEOUT_MS = 5 * 60 * 1000;
 
+// carries the live events of each run. see agent/runs/events.ts
+export const REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379";
+
 // files that are never versioned, saved to s3 or shown in the code viewer. node_modules and
 // build output can be rebuilt, and .env files should never leave the sandbox.
 // git (.git/info/exclude) and the s3 tarball both use this list, so they always agree
