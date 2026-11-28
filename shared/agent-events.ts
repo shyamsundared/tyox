@@ -11,6 +11,8 @@ export type RunSummary = {
     // a category, not the raw error, because the raw message can contain sandbox output
     // model_timeout: one gemini request hung. timeout: the whole run hit its 5 minute limit
     errorType?: "model_timeout" | "timeout" | "turn_limit" | "tool_limit" | "other";
+    // how many times a worker picked the run up. above 1 means it was recovered after a crash or a temporary error
+    attempts: number;
     durationMs: number;
     modelTurns: number;
     modelMs: number;

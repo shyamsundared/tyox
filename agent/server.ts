@@ -4,10 +4,10 @@ import express from "express";
 import type { Response } from "express";
 import { z } from "zod";
 import { formatSseEvent } from "../shared/agent-events";
-import type { AgentClientEvent } from "../shared/agent-events";
-import { resumeAgent, startAgent } from "./loop/agent-loop";
 import { MODEL, RUN_TIMEOUT_MS } from "./config";
-import { loadPendingRun } from "./loop/pending-run";
+import { answerRun, enqueueRun, getRunStatus } from "./runs/queue";
+import { startWorker } from "./runs/worker";
+import { readEvents } from "./runs/events";
 import { errorMessage } from "./utils";
 import { listProjectFiles, readProjectFile, ViewerPathError } from "./workspace/files";
 import { getProjectSandbox, installDependencies } from "./workspace/manager";
@@ -33,7 +33,7 @@ const answerSchema = z.object({
     answer: z.string().trim().min(1).max(20_000),
 });
 
-// two runs on the same project would overwrite each other's files, so only allow one at a time.
+// only for /initialize. agent runs are limited to one per project by the queue (see runs/queue.ts).
 // this lives in memory, so it only works while we run a single agent server
 const runningProjects = new Set<string>();
 
@@ -44,27 +44,6 @@ function lockProject(projectId: string, res: Response): boolean {
     }
     runningProjects.add(projectId);
     return true;
-}
-
-async function streamRun(res: Response, run: (emit: (event: AgentClientEvent) => void) => Promise<void>) {
-    res.status(200);
-    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-    res.setHeader("Cache-Control", "no-cache, no-transform");
-    res.setHeader("Connection", "keep-alive");
-    res.flushHeaders();
-
-    const emit = (event: AgentClientEvent) => {
-        if (!res.destroyed && !res.writableEnded) res.write(formatSseEvent(event));
-    };
-
-    try {
-        await run(emit);
-    } catch (error) {
-        console.error("Agent run failed:", errorMessage(error));
-        emit({ event: "error", data: { message: "The agent ran into a problem. Check the agent logs." } });
-    } finally {
-        res.end();
-    }
 }
 
 const app = express();
@@ -148,44 +127,95 @@ app.get("/api/v1/agent/projects/:projectId/files/content", async (req, res) => {
     }
 });
 
-app.post("/api/v1/agent/loop", async (req, res) => {
+// queues a run and returns straight away. a worker picks it up, and the caller
+// follows its progress on GET /runs/:runId/events
+app.post("/api/v1/agent/runs", async (req, res) => {
     const parsed = promptSchema.safeParse(req.body);
     if (!parsed.success) {
         res.status(400).json({ error: "A project, conversation and prompt of up to 20000 characters are required" });
         return;
     }
     const { project_id, conversation_id, message } = parsed.data;
-    if (!lockProject(project_id, res)) return;
-
     try {
-        await streamRun(res, (emit) => startAgent(message, conversation_id, project_id, emit));
-    } finally {
-        runningProjects.delete(project_id);
+        const runId = await enqueueRun({ projectId: project_id, conversationId: conversation_id, prompt: message });
+        if (!runId) {
+            res.status(409).json({ error: "This project is already running a task." });
+            return;
+        }
+        res.status(202).json({ run_id: runId });
+    } catch (error) {
+        console.error("Could not queue a run:", errorMessage(error));
+        res.status(500).json({ error: "Could not queue the run." });
     }
 });
 
-app.post("/api/v1/agent/resume", async (req, res) => {
+app.post("/api/v1/agent/runs/answer", async (req, res) => {
     const parsed = answerSchema.safeParse(req.body);
     if (!parsed.success) {
         res.status(400).json({ error: "A project, conversation, call id and answer of up to 20000 characters are required" });
         return;
     }
     const { project_id, conversation_id, call_id, answer } = parsed.data;
-    if (!lockProject(project_id, res)) return;
-
     try {
-        // read this after taking the lock so two answers can't both resume the same question
-        const pending = await loadPendingRun(conversation_id);
-        if (!pending || pending.project_id !== project_id || pending.call_id !== call_id) {
+        const result = await answerRun({ projectId: project_id, conversationId: conversation_id, callId: call_id, answer });
+        if (result === "busy") {
+            res.status(409).json({ error: "This project is already running a task." });
+            return;
+        }
+        if (result === "not_waiting") {
             res.status(409).json({ error: "No matching pending question for this project" });
             return;
         }
-        await streamRun(res, (emit) => resumeAgent(pending, answer, conversation_id, emit));
+        res.status(202).json({ run_id: result.runId });
     } catch (error) {
-        console.error("Could not resume agent:", errorMessage(error));
-        if (!res.headersSent) res.status(500).json({ error: "Could not resume the agent." });
+        console.error("Could not resume a run:", errorMessage(error));
+        res.status(500).json({ error: "Could not resume the run." });
+    }
+});
+
+// the live events of one run as SSE. a reconnecting client sends Last-Event-ID and gets
+// only what it missed. the stream ends after the run's summary event
+app.get("/api/v1/agent/runs/:runId/events", async (req, res) => {
+    const runId = z.string().uuid().safeParse(req.params.runId);
+    if (!runId.success) {
+        res.status(400).json({ error: "Invalid run id" });
+        return;
+    }
+    const status = await getRunStatus(runId.data).catch(() => null);
+    if (!status) {
+        res.status(404).json({ error: "Run not found" });
+        return;
+    }
+
+    res.status(200);
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders();
+
+    // stop reading redis as soon as the client goes away
+    const abort = new AbortController();
+    res.on("close", () => abort.abort());
+    const lastEventId = req.header("last-event-id") || "0";
+
+    try {
+        for await (const item of readEvents(runId.data, lastEventId, abort.signal)) {
+            if (item === null) {
+                // quiet for a while: keep proxies from closing the connection, and stop if
+                // the run is over (its final events were sent already, or have expired)
+                res.write(": keep-alive\n\n");
+                const current = await getRunStatus(runId.data);
+                if (current !== "QUEUED" && current !== "RUNNING") break;
+                continue;
+            }
+            res.write(formatSseEvent(item.event, item.id));
+            if (item.event.event === "summary") break;
+        }
+    } catch (error) {
+        console.error(`Could not stream events for run ${runId.data}:`, errorMessage(error));
+        if (!res.writableEnded) res.write(formatSseEvent({ event: "error", data: { message: "Lost the connection to the run's events." } }));
     } finally {
-        runningProjects.delete(project_id);
+        res.end();
     }
 });
 
@@ -193,3 +223,7 @@ const port = Number(process.env.PORT ?? 3001);
 app.listen(port, "0.0.0.0", () => {
     console.log(`Agent listening on port ${port} (model: ${MODEL})`);
 });
+
+// the worker runs in the same process as the api for now. it could be its own process
+// (or several), since the two only share the database and redis
+startWorker();
