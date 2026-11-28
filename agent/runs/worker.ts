@@ -23,6 +23,10 @@ import {
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAYS_MS = [5_000, 15_000];
 const POLL_INTERVAL_MS = 1_000;
+// how many runs this process works on at once. each loop handles one run, and runs of
+// different projects go in parallel. one project never has two runs at once, because
+// enqueueRun only queues a run when the project has no other queued or running one
+const CONCURRENCY = Math.max(1, Number(process.env.WORKER_CONCURRENCY) || 3);
 // a third of the lease: two renewals can fail before the lease runs out
 const RENEW_INTERVAL_MS = (LEASE_SECONDS * 1000) / 3;
 
@@ -31,9 +35,9 @@ const WORKER_ID = `${hostname()}-${process.pid}-${crypto.randomUUID().slice(0, 8
 
 export function startWorker(): { stop: () => void } {
     let stopping = false;
+    console.log(`[worker] ${WORKER_ID} started with ${CONCURRENCY} loops`);
 
     const loop = async () => {
-        console.log(`[worker] ${WORKER_ID} started`);
         while (!stopping) {
             const run = await claimRun(WORKER_ID).catch((error: unknown) => {
                 console.error("[worker] could not claim a run:", errorMessage(error));
@@ -46,7 +50,7 @@ export function startWorker(): { stop: () => void } {
             await timed(run.projectId, `run ${run.id} attempt ${run.attempts}`, () => processRun(run));
         }
     };
-    void loop();
+    for (let i = 0; i < CONCURRENCY; i++) void loop();
 
     return { stop: () => { stopping = true; } };
 }
