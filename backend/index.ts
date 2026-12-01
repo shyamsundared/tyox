@@ -15,7 +15,13 @@ export { app };
 
 if (import.meta.main) {
     const port = Number(process.env.PORT ?? 3000);
-    app.listen(port, "0.0.0.0", () => {
+    // express 5 passes a failed listen (like a port already in use) to this callback
+    // instead of throwing, so without this check the process would just exit quietly
+    app.listen(port, "0.0.0.0", (error) => {
+        if (error) {
+            console.error(`Backend could not start on port ${port}: ${error.message}`);
+            process.exit(1);
+        }
         console.log(`Backend listening on port ${port}`);
     });
 }
