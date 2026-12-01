@@ -1,3 +1,7 @@
+// icons for generated apps. models know lucide well, and importing an icon costs far fewer
+// output tokens than drawing it as inline svg. pinned so icon names the model uses exist
+export const LUCIDE_VERSION = "^1.85.0";
+
 export const reactStarterFiles: Record<string, string> = {
     "package.json": JSON.stringify({
         name: "tyox-react-project",
@@ -14,6 +18,7 @@ export const reactStarterFiles: Record<string, string> = {
         dependencies: {
             react: "^19.0.0",
             "react-dom": "^19.0.0",
+            "lucide-react": LUCIDE_VERSION,
         },
         devDependencies: {
             "@types/react": "^19.0.0",

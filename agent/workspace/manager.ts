@@ -2,12 +2,14 @@ import { Sandbox, SandboxNotFoundError } from "e2b";
 import { PROJECT_ROOT } from "../config";
 import { timed, timeLeft } from "../utils";
 import { ensureRepo } from "./git";
-import { reactStarterFiles } from "./starter-files";
+import { LUCIDE_VERSION, reactStarterFiles } from "./starter-files";
 import { restoreProjectSnapshot } from "./storage";
 
 const SANDBOX_TIMEOUT_MS = 30 * 60 * 1000;
 const INSTALL_TIMEOUT_MS = 120_000;
-const CHECK_INSTALLED = "test -x node_modules/.bin/vite && test -x node_modules/.bin/tsc && echo installed || echo missing";
+// lucide-react is checked too: projects created before it joined the starter don't have it yet
+const CHECK_INSTALLED = "test -x node_modules/.bin/vite && test -x node_modules/.bin/tsc && test -d node_modules/lucide-react && echo installed || echo missing";
+const NPM_FLAGS = "--no-audit --no-fund --package-lock=false --legacy-peer-deps";
 
 const projectSandboxes = new Map<string, Sandbox>();
 // sandboxes that are being connected to or created right now
@@ -97,13 +99,15 @@ async function openProjectSandbox(projectId: string): Promise<Sandbox> {
     return sandbox;
 }
 
-// node_modules isn't saved in the s3 snapshot, so a restored project has to install again
+// node_modules isn't saved in the s3 snapshot, so a restored project has to install again.
+// an older project whose package.json doesn't list lucide-react gets it added, so the icons
+// the prompt tells the model to use always resolve
 export async function installDependencies(sandbox: Sandbox, projectId: string, deadline: number) {
     const check = await sandbox.commands.run(CHECK_INSTALLED, { cwd: PROJECT_ROOT });
     if (check.stdout.trim() === "installed") return;
 
     await timed(projectId, "npm install", () =>
-        sandbox.commands.run("npm install --no-audit --no-fund --package-lock=false --legacy-peer-deps", {
+        sandbox.commands.run(`npm install ${NPM_FLAGS} && (grep -q '"lucide-react"' package.json || npm install ${NPM_FLAGS} 'lucide-react@${LUCIDE_VERSION}')`, {
             cwd: PROJECT_ROOT,
             timeoutMs: timeLeft(deadline, INSTALL_TIMEOUT_MS),
         }),
