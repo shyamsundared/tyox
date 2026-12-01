@@ -3,6 +3,12 @@ import { db } from "../../db/db";
 import { initializeWorkspace } from "../agent-client";
 import { createProjectSchema } from "../schemas";
 
+// returns nothing when the project doesn't exist or belongs to someone else,
+// so callers can answer 404 either way and not reveal which projects exist
+export function findUserProject(projectId: string, userId: string | undefined) {
+    return db.orm.public.Project.where({ id: projectId, userid: userId }).first();
+}
+
 export async function createProject(req: Request, res: Response) {
     const result = createProjectSchema.safeParse(req.body);
     if (!result.success) {

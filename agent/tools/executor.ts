@@ -25,8 +25,21 @@ export function safePath(filePath: string): string {
     return fullPath;
 }
 
+function isInsideGitFolder(fullPath: string): boolean {
+    return fullPath === `${PROJECT_ROOT}/.git` || fullPath.startsWith(`${PROJECT_ROOT}/.git/`);
+}
+
 async function runBash(args: unknown, projectId: string, deadline: number): Promise<ToolResult> {
     const { commands } = bashArgs.parse(args);
+
+    // tyox commits only after validation passes. if the model could run git it could
+    // commit broken code or reset the history, so the last good version would be wrong
+    if (/\bgit\b/i.test(commands)) {
+        return {
+            success: false,
+            output: "Tyox manages version history itself. Do not run git commands; continue with the requested code changes.",
+        };
+    }
 
     // tyox runs these after the model finishes, running them twice just wastes the time limit
     if (/\b(?:npm|bun)\s+(?:run\s+)?(?:test|build)\b|\b(?:vitest|tsc)\b|\bvite\s+build\b/i.test(commands)) {
@@ -53,8 +66,11 @@ async function readFile(args: unknown, projectId: string): Promise<ToolResult> {
 
 async function writeFile(args: unknown, projectId: string): Promise<ToolResult> {
     const { path, content } = writeArgs.parse(args);
+    const fullPath = safePath(path);
+    if (isInsideGitFolder(fullPath)) throw new Error("The .git folder is managed by Tyox and can't be written");
+
     const sandbox = await getProjectSandbox(projectId);
-    await sandbox.files.write(safePath(path), content);
+    await sandbox.files.write(fullPath, content);
     return { success: true, output: `Wrote ${path}` };
 }
 

@@ -117,10 +117,31 @@
         "models": {
           "AgentRun": {
             "fields": {
+              "answer": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "attempts": {
                 "nullable": false,
                 "type": {
                   "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "availableAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-string@1",
+                  "kind": "scalar"
+                }
+              },
+              "checkpoint": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
                   "kind": "scalar"
                 }
               },
@@ -156,6 +177,20 @@
                 "nullable": false,
                 "type": {
                   "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "leaseOwner": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "leaseUntil": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-string@1",
                   "kind": "scalar"
                 }
               },
@@ -237,8 +272,17 @@
             },
             "storage": {
               "fields": {
+                "answer": {
+                  "column": "answer"
+                },
                 "attempts": {
                   "column": "attempts"
+                },
+                "availableAt": {
+                  "column": "availableAt"
+                },
+                "checkpoint": {
+                  "column": "checkpoint"
                 },
                 "conversationId": {
                   "column": "conversationId"
@@ -254,6 +298,12 @@
                 },
                 "id": {
                   "column": "id"
+                },
+                "leaseOwner": {
+                  "column": "leaseOwner"
+                },
+                "leaseUntil": {
+                  "column": "leaseUntil"
                 },
                 "projectId": {
                   "column": "projectId"
@@ -815,6 +865,11 @@
                 }
               ],
               "columns": {
+                "answer": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "attempts": {
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
@@ -823,6 +878,20 @@
                     "value": 0
                   },
                   "nullable": false
+                },
+                "availableAt": {
+                  "codecId": "pg/timestamptz-string@1",
+                  "dataType": "pg/timestamptz",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false
+                },
+                "checkpoint": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
                 },
                 "conversationId": {
                   "codecId": "pg/text@1",
@@ -852,6 +921,16 @@
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
                   "nullable": false
+                },
+                "leaseOwner": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "leaseUntil": {
+                  "codecId": "pg/timestamptz-string@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true
                 },
                 "projectId": {
                   "codecId": "pg/text@1",
@@ -957,6 +1036,15 @@
                   ],
                   "name": "AgentRun_projectId_status_idx_57a5993e",
                   "prefix": "AgentRun_projectId_status_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "status",
+                    "availableAt"
+                  ],
+                  "name": "AgentRun_status_availableAt_idx_98697328",
+                  "prefix": "AgentRun_status_availableAt_idx",
                   "unique": false
                 }
               ],
@@ -1408,7 +1496,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "1b18ec3fb0b67928881fd287ccf4a578fa7f4dd4f28ac062cee6ab924e4710b6"
+    "storageHash": "e761dbf178165e037b4730a39b593cdcbd5f34513419f4102ac64ae16ed1a5ef"
   },
   "execution": {
     "executionHash": "05567cd82be3cb5d02dbf09cb3decc9551dfe315b4821af5a76009454b247f85",
