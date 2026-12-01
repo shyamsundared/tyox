@@ -1,3 +1,5 @@
+export type { FileChange, FileContentResponse, ProjectFile, ProjectFilesResponse } from "../../shared/project-files";
+
 export type Account = { id: string; username: string };
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };

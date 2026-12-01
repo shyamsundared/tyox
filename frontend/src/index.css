@@ -14,3 +14,23 @@ body {
   background-color: var(--color-cream);
   color: var(--color-ink);
 }
+
+/* code viewer. shiki gives one <span class="line"> per line, and a css counter numbers them */
+.code-view pre {
+  counter-reset: line;
+  margin: 0;
+  padding: 12px 0;
+  background-color: transparent !important;
+}
+
+.code-view .line::before {
+  counter-increment: line;
+  content: counter(line);
+  display: inline-block;
+  width: 3rem;
+  margin-right: 1rem;
+  text-align: right;
+  color: var(--color-muted);
+  opacity: 0.5;
+  user-select: none;
+}

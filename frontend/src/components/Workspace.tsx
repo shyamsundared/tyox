@@ -22,6 +22,8 @@ export function Workspace({ account, onSignOut }: Props) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  // tells the code viewer the files may have changed
+  const [filesVersion, setFilesVersion] = useState(0);
 
   const signOut = (expired: boolean) => {
     clearSession();
@@ -102,10 +104,12 @@ export function Workspace({ account, onSignOut }: Props) {
       case "question":
         setMessages((current) => [...current, { role: "assistant", content: event.data.question }]);
         setPending(event.data);
+        setFilesVersion((version) => version + 1);
         break;
       case "complete":
         setMessages((current) => [...current, { role: "assistant", content: event.data.message }]);
         setPending(null);
+        setFilesVersion((version) => version + 1);
         break;
       case "error":
         throw new Error(event.data.message);
@@ -183,7 +187,11 @@ export function Workspace({ account, onSignOut }: Props) {
             />
             <PreviewPanel
               className={`flex-1 lg:flex ${activeView === "preview" ? "flex" : "hidden"}`}
+              projectId={projectId}
               previewUrl={previewUrl}
+              busy={busy}
+              filesVersion={filesVersion}
+              onSessionExpired={showError}
             />
           </main>
         ) : (
