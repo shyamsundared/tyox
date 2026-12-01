@@ -45,8 +45,7 @@ describe("SSE event contract", () => {
             { event: "preview", data: { url: "https://example.test" } },
             { event: "complete", data: { message: "two\n\nlines" } },
         ];
-        // not .map(formatSseEvent): map would pass the index as the id
-        const stream = events.map((event) => formatSseEvent(event)).join("");
+        const stream = events.map(formatSseEvent).join("");
 
         // the same buffering the backend relay does: keep the unfinished piece for the next chunk
         const received: AgentClientEvent[] = [];
@@ -63,18 +62,5 @@ describe("SSE event contract", () => {
 
         expect(received).toEqual(events);
         expect(buffer).toBe("");
-    });
-});
-
-describe("SSE event ids", () => {
-    test("an event with an id keeps it through a round trip", () => {
-        const wire = formatSseEvent({ event: "update", data: { message: "hi" } }, "1700000000000-0");
-        expect(wire.startsWith("id: 1700000000000-0\n")).toBe(true);
-        expect(parseSseEvent(wire.slice(0, -2))).toEqual({ id: "1700000000000-0", event: "update", data: { message: "hi" } });
-    });
-
-    test("an id line on its own is not an event", () => {
-        expect(parseSseEvent("id: 1-0")).toBeNull();
-        expect(parseSseEvent("id: 1-0\nevent: update")).toBeNull();
     });
 });

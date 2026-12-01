@@ -17,3 +17,12 @@ export type ToolResult = {
     success: boolean;
     output: string;
 };
+
+// what we store in the db while the agent waits for the user to answer a question
+export type PendingRun = {
+    question: string;
+    call_id: string;
+    tool_name: string;
+    project_id: string;
+    history: Step[];
+};

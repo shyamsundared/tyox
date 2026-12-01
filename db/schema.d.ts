@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'e761dbf178165e037b4730a39b593cdcbd5f34513419f4102ac64ae16ed1a5ef'>;
+  StorageHashBase<'1b18ec3fb0b67928881fd287ccf4a578fa7f4dd4f28ac062cee6ab924e4710b6'>;
 export type ExecutionHash =
   ExecutionHashBase<'05567cd82be3cb5d02dbf09cb3decc9551dfe315b4821af5a76009454b247f85'>;
 export type ProfileHash =
@@ -235,17 +235,12 @@ type DefaultLiteralValue<CodecId extends string, Encoded> = CodecId extends keyo
 export type FieldOutputTypes = {
   readonly public: {
     readonly AgentRun: {
-      readonly answer: CodecTypes['pg/text@1']['output'] | null;
       readonly attempts: CodecTypes['pg/int4@1']['output'];
-      readonly availableAt: CodecTypes['pg/timestamptz-string@1']['output'];
-      readonly checkpoint: CodecTypes['pg/text@1']['output'] | null;
       readonly conversationId: CodecTypes['pg/text@1']['output'];
       readonly createdAt: CodecTypes['pg/timestamptz-string@1']['output'];
       readonly error: CodecTypes['pg/text@1']['output'] | null;
       readonly finishedAt: CodecTypes['pg/timestamptz-string@1']['output'] | null;
       readonly id: CodecTypes['pg/text@1']['output'];
-      readonly leaseOwner: CodecTypes['pg/text@1']['output'] | null;
-      readonly leaseUntil: CodecTypes['pg/timestamptz-string@1']['output'] | null;
       readonly projectId: CodecTypes['pg/text@1']['output'];
       readonly prompt: CodecTypes['pg/text@1']['output'];
       readonly startedAt: CodecTypes['pg/timestamptz-string@1']['output'] | null;
@@ -297,17 +292,12 @@ export type FieldOutputTypes = {
 export type FieldInputTypes = {
   readonly public: {
     readonly AgentRun: {
-      readonly answer: CodecTypes['pg/text@1']['input'] | null;
       readonly attempts: CodecTypes['pg/int4@1']['input'];
-      readonly availableAt: CodecTypes['pg/timestamptz-string@1']['input'];
-      readonly checkpoint: CodecTypes['pg/text@1']['input'] | null;
       readonly conversationId: CodecTypes['pg/text@1']['input'];
       readonly createdAt: CodecTypes['pg/timestamptz-string@1']['input'];
       readonly error: CodecTypes['pg/text@1']['input'] | null;
       readonly finishedAt: CodecTypes['pg/timestamptz-string@1']['input'] | null;
       readonly id: CodecTypes['pg/text@1']['input'];
-      readonly leaseOwner: CodecTypes['pg/text@1']['input'] | null;
-      readonly leaseUntil: CodecTypes['pg/timestamptz-string@1']['input'] | null;
       readonly projectId: CodecTypes['pg/text@1']['input'];
       readonly prompt: CodecTypes['pg/text@1']['input'];
       readonly startedAt: CodecTypes['pg/timestamptz-string@1']['input'] | null;
@@ -359,17 +349,12 @@ export type FieldInputTypes = {
 export type StorageColumnTypes = {
   readonly public: {
     readonly AgentRun: {
-      readonly answer: CodecTypes['pg/text@1']['output'] | null;
       readonly attempts: CodecTypes['pg/int4@1']['output'];
-      readonly availableAt: CodecTypes['pg/timestamptz-string@1']['output'];
-      readonly checkpoint: CodecTypes['pg/text@1']['output'] | null;
       readonly conversationId: CodecTypes['pg/text@1']['output'];
       readonly createdAt: CodecTypes['pg/timestamptz-string@1']['output'];
       readonly error: CodecTypes['pg/text@1']['output'] | null;
       readonly finishedAt: CodecTypes['pg/timestamptz-string@1']['output'] | null;
       readonly id: CodecTypes['pg/text@1']['output'];
-      readonly leaseOwner: CodecTypes['pg/text@1']['output'] | null;
-      readonly leaseUntil: CodecTypes['pg/timestamptz-string@1']['output'] | null;
       readonly projectId: CodecTypes['pg/text@1']['output'];
       readonly prompt: CodecTypes['pg/text@1']['output'];
       readonly startedAt: CodecTypes['pg/timestamptz-string@1']['output'] | null;
@@ -421,17 +406,12 @@ export type StorageColumnTypes = {
 export type StorageColumnInputTypes = {
   readonly public: {
     readonly AgentRun: {
-      readonly answer: CodecTypes['pg/text@1']['input'] | null;
       readonly attempts: CodecTypes['pg/int4@1']['input'];
-      readonly availableAt: CodecTypes['pg/timestamptz-string@1']['input'];
-      readonly checkpoint: CodecTypes['pg/text@1']['input'] | null;
       readonly conversationId: CodecTypes['pg/text@1']['input'];
       readonly createdAt: CodecTypes['pg/timestamptz-string@1']['input'];
       readonly error: CodecTypes['pg/text@1']['input'] | null;
       readonly finishedAt: CodecTypes['pg/timestamptz-string@1']['input'] | null;
       readonly id: CodecTypes['pg/text@1']['input'];
-      readonly leaseOwner: CodecTypes['pg/text@1']['input'] | null;
-      readonly leaseUntil: CodecTypes['pg/timestamptz-string@1']['input'] | null;
       readonly projectId: CodecTypes['pg/text@1']['input'];
       readonly prompt: CodecTypes['pg/text@1']['input'];
       readonly startedAt: CodecTypes['pg/timestamptz-string@1']['input'] | null;
@@ -483,17 +463,12 @@ export type StorageColumnInputTypes = {
 
 export namespace Models {
   export type public_AgentRun = {
-    answer: CodecTypes['pg/text@1']['output'] | null;
     attempts: CodecTypes['pg/int4@1']['output'];
-    availableAt: CodecTypes['pg/timestamptz-string@1']['output'];
-    checkpoint: CodecTypes['pg/text@1']['output'] | null;
     conversationId: CodecTypes['pg/text@1']['output'];
     createdAt: CodecTypes['pg/timestamptz-string@1']['output'];
     error: CodecTypes['pg/text@1']['output'] | null;
     finishedAt: CodecTypes['pg/timestamptz-string@1']['output'] | null;
     id: CodecTypes['pg/text@1']['output'];
-    leaseOwner: CodecTypes['pg/text@1']['output'] | null;
-    leaseUntil: CodecTypes['pg/timestamptz-string@1']['output'] | null;
     projectId: CodecTypes['pg/text@1']['output'];
     prompt: CodecTypes['pg/text@1']['output'];
     startedAt: CodecTypes['pg/timestamptz-string@1']['output'] | null;
@@ -591,12 +566,6 @@ type ContractBase = Omit<
           readonly table: {
             readonly AgentRun: {
               columns: {
-                readonly answer: {
-                  readonly dataType: 'pg/text';
-                  readonly codecId: 'pg/text@1';
-                  readonly nullable: true;
-                  readonly many: false;
-                };
                 readonly attempts: {
                   readonly dataType: 'pg/int4';
                   readonly codecId: 'pg/int4@1';
@@ -605,19 +574,6 @@ type ContractBase = Omit<
                     readonly kind: 'literal';
                     readonly value: DefaultLiteralValue<'pg/int4@1', 0>;
                   };
-                  readonly many: false;
-                };
-                readonly availableAt: {
-                  readonly dataType: 'pg/timestamptz';
-                  readonly codecId: 'pg/timestamptz-string@1';
-                  readonly nullable: false;
-                  readonly default: { readonly kind: 'function'; readonly expression: 'now()' };
-                  readonly many: false;
-                };
-                readonly checkpoint: {
-                  readonly dataType: 'pg/text';
-                  readonly codecId: 'pg/text@1';
-                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly conversationId: {
@@ -649,18 +605,6 @@ type ContractBase = Omit<
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: false;
-                  readonly many: false;
-                };
-                readonly leaseOwner: {
-                  readonly dataType: 'pg/text';
-                  readonly codecId: 'pg/text@1';
-                  readonly nullable: true;
-                  readonly many: false;
-                };
-                readonly leaseUntil: {
-                  readonly dataType: 'pg/timestamptz';
-                  readonly codecId: 'pg/timestamptz-string@1';
-                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly projectId: {
@@ -718,12 +662,6 @@ type ContractBase = Omit<
                   readonly name: 'AgentRun_projectId_status_idx_57a5993e';
                   readonly prefix: 'AgentRun_projectId_status_idx';
                   readonly columns: readonly ['projectId', 'status'];
-                  readonly unique: false;
-                },
-                {
-                  readonly name: 'AgentRun_status_availableAt_idx_98697328';
-                  readonly prefix: 'AgentRun_status_availableAt_idx';
-                  readonly columns: readonly ['status', 'availableAt'];
                   readonly unique: false;
                 },
               ];
@@ -1118,24 +1056,9 @@ type ContractBase = Omit<
         readonly models: {
           readonly AgentRun: {
             readonly fields: {
-              readonly answer: {
-                readonly nullable: true;
-                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
-              };
               readonly attempts: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
-              };
-              readonly availableAt: {
-                readonly nullable: false;
-                readonly type: {
-                  readonly kind: 'scalar';
-                  readonly codecId: 'pg/timestamptz-string@1';
-                };
-              };
-              readonly checkpoint: {
-                readonly nullable: true;
-                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly conversationId: {
                 readonly nullable: false;
@@ -1162,17 +1085,6 @@ type ContractBase = Omit<
               readonly id: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
-              };
-              readonly leaseOwner: {
-                readonly nullable: true;
-                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
-              };
-              readonly leaseUntil: {
-                readonly nullable: true;
-                readonly type: {
-                  readonly kind: 'scalar';
-                  readonly codecId: 'pg/timestamptz-string@1';
-                };
               };
               readonly projectId: {
                 readonly nullable: false;
@@ -1231,17 +1143,12 @@ type ContractBase = Omit<
               readonly table: 'AgentRun';
               readonly namespaceId: 'public';
               readonly fields: {
-                readonly answer: { readonly column: 'answer' };
                 readonly attempts: { readonly column: 'attempts' };
-                readonly availableAt: { readonly column: 'availableAt' };
-                readonly checkpoint: { readonly column: 'checkpoint' };
                 readonly conversationId: { readonly column: 'conversationId' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly error: { readonly column: 'error' };
                 readonly finishedAt: { readonly column: 'finishedAt' };
                 readonly id: { readonly column: 'id' };
-                readonly leaseOwner: { readonly column: 'leaseOwner' };
-                readonly leaseUntil: { readonly column: 'leaseUntil' };
                 readonly projectId: { readonly column: 'projectId' };
                 readonly prompt: { readonly column: 'prompt' };
                 readonly startedAt: { readonly column: 'startedAt' };

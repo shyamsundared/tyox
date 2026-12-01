@@ -51,19 +51,8 @@ model AgentRun {
   updatedAt      TimestamptzString   @default(now())
   startedAt      TimestamptzString?
   finishedAt     TimestamptzString?
-  // json: the agent's history and counters, saved after every step so a crashed run can resume
-  checkpoint     String?
-  // the user's answer to a question, waiting for a worker to add it to the history
-  answer         String?
-  // which worker holds the run and until when. a crashed worker stops renewing its lease,
-  // so the run becomes claimable again once leaseUntil passes
-  leaseOwner     String?
-  leaseUntil     TimestamptzString?
-  // a run that failed with a temporary error waits until this time before it is retried
-  availableAt    TimestamptzString   @default(now())
 
   @@index([projectId, status])
-  @@index([status, availableAt])
   @@index([conversationId])
 }
 
