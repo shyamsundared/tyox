@@ -5,10 +5,7 @@ import { db } from "../../db/db";
 import { formatSseEvent, parseSseEvent } from "../../shared/agent-events";
 import { streamFromAgent } from "../agent-client";
 import { answerSchema, messageSchema } from "../schemas";
-
-function findUserProject(projectId: string, userId: string | undefined) {
-    return db.orm.public.Project.where({ id: projectId, userid: userId }).first();
-}
+import { findUserProject } from "./projects";
 
 async function saveUserMessage(conversationId: string, content: string) {
     
