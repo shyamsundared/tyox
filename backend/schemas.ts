@@ -14,6 +14,8 @@ export const messageSchema = z.object({
     message: z.string().trim().min(1, "message is required").max(20_000, "message is too long"),
 });
 
+export const filePathSchema = z.string().min(1, "path is required").max(1024, "path is too long");
+
 export const answerSchema = z.object({
     conversation_id: z.string().min(1, "conversation_id is required"),
     call_id: z.string().min(1, "call_id is required"),

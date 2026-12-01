@@ -24,3 +24,15 @@ export async function streamFromAgent(path: "loop" | "resume", body: object): Pr
     });
     return response.data;
 }
+
+// file reads are quick, so they get a much shorter timeout than an agent run
+const FILES_TIMEOUT_MS = 30_000;
+
+export async function getFromAgent<T>(path: string, params?: Record<string, string>): Promise<T> {
+    const response = await axios.get<T>(`${agentOrigin}/api/v1/agent/${path}`, {
+        headers,
+        params,
+        timeout: FILES_TIMEOUT_MS,
+    });
+    return response.data;
+}
