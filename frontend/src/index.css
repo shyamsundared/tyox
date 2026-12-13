@@ -8,6 +8,20 @@
   --color-line: #eceae4;     /* borders and quiet fills */
   --color-ink: #1c1c1c;      /* main text and primary buttons */
   --color-muted: #5f5f5d;    /* secondary text */
+
+  /* the code viewer uses vs code's dark+ colours, so it feels like the editor people know */
+  --color-vsc-editor: #1e1e1e;   /* code area */
+  --color-vsc-sidebar: #252526;  /* explorer and tab bar */
+  --color-vsc-tab: #2d2d2d;      /* inactive tabs */
+  --color-vsc-hover: #2a2d2e;
+  --color-vsc-selected: #37373d;
+  --color-vsc-border: #3c3c3c;
+  --color-vsc-text: #cccccc;
+  --color-vsc-muted: #858585;
+  --color-vsc-accent: #007acc;   /* status bar and active tab marker */
+  --color-vsc-added: #73c991;
+  --color-vsc-modified: #e2c08d;
+  --color-vsc-deleted: #c74e39;
 }
 
 body {
@@ -16,21 +30,37 @@ body {
 }
 
 /* code viewer. shiki gives one <span class="line"> per line, and a css counter numbers them */
+.code-view {
+  /* dark native scrollbars, like vs code */
+  color-scheme: dark;
+  font-family: Menlo, Monaco, "SF Mono", Consolas, "Courier New", monospace;
+  line-height: 1.6;
+}
+
 .code-view pre {
   counter-reset: line;
   margin: 0;
-  padding: 12px 0;
+  padding: 8px 0 24px;
   background-color: transparent !important;
+}
+
+.code-view .line {
+  display: inline-block;
+  min-width: 100%;
+  padding-right: 24px;
+}
+
+.code-view .line:hover {
+  background-color: var(--color-vsc-hover);
 }
 
 .code-view .line::before {
   counter-increment: line;
   content: counter(line);
   display: inline-block;
-  width: 3rem;
-  margin-right: 1rem;
+  width: 3.5rem;
+  margin-right: 1.5rem;
   text-align: right;
-  color: var(--color-muted);
-  opacity: 0.5;
+  color: var(--color-vsc-muted);
   user-select: none;
 }

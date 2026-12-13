@@ -15,10 +15,11 @@ type Props = {
   onSelect: (path: string) => void;
 };
 
-const CHANGE_LABEL: Record<FileChange, { letter: string; className: string; title: string }> = {
-  added: { letter: "A", className: "text-green-700", title: "New since the last validated version" },
-  modified: { letter: "M", className: "text-amber-600", title: "Changed since the last validated version" },
-  deleted: { letter: "D", className: "text-red-600", title: "Deleted since the last validated version" },
+// the same letters and colours vs code uses for git changes
+export const CHANGE_LABEL: Record<FileChange, { letter: string; className: string; title: string }> = {
+  added: { letter: "A", className: "text-vsc-added", title: "New since the last validated version" },
+  modified: { letter: "M", className: "text-vsc-modified", title: "Changed since the last validated version" },
+  deleted: { letter: "D", className: "text-vsc-deleted line-through", title: "Deleted since the last validated version" },
 };
 
 export function FileTree({ files, selectedPath, onSelect }: Props) {
@@ -40,10 +41,10 @@ export function FileTree({ files, selectedPath, onSelect }: Props) {
       const isOpen = !collapsed.has(node.path);
       return (
         <li key={node.path}>
-          <button type="button" style={indent} className="flex w-full items-center gap-1 py-0.5 pr-2 text-left hover:bg-line" onClick={() => toggle(node.path)} aria-expanded={isOpen}>
-            <span className="w-3 text-muted">{isOpen ? "▾" : "▸"}</span>
-            <span className="flex-1 truncate">{node.name}</span>
-            {node.change && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" title="Contains unvalidated changes" />}
+          <button type="button" style={indent} className="flex h-[22px] w-full items-center gap-1 pr-2 text-left hover:bg-vsc-hover focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-vsc-accent" onClick={() => toggle(node.path)} aria-expanded={isOpen}>
+            <Chevron open={isOpen} />
+            <span className={`flex-1 truncate ${node.change ? "text-vsc-modified" : ""}`}>{node.name}</span>
+            {node.change && <span className="size-1.5 rounded-full bg-vsc-modified" title="Contains unvalidated changes" />}
           </button>
           {isOpen && <ul>{node.children.map((child) => renderNode(child, depth + 1))}</ul>}
         </li>
@@ -51,16 +52,17 @@ export function FileTree({ files, selectedPath, onSelect }: Props) {
     }
 
     const label = node.change ? CHANGE_LABEL[node.change] : null;
+    const selected = node.path === selectedPath;
     return (
       <li key={node.path}>
         <button
           type="button"
-          style={indent}
-          className={`flex w-full items-center gap-1 py-0.5 pr-2 text-left ${node.path === selectedPath ? "bg-line font-medium" : "hover:bg-line/60"}`}
+          style={{ paddingLeft: `${depth * 12 + 22}px` }}
+          className={`flex h-[22px] w-full items-center gap-1.5 pr-2 text-left focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-vsc-accent ${selected ? "bg-vsc-selected text-white" : "hover:bg-vsc-hover"}`}
           onClick={() => onSelect(node.path)}
-          aria-current={node.path === selectedPath ? "true" : undefined}
+          aria-current={selected ? "true" : undefined}
         >
-          <span className="w-3" />
+          <FileIcon name={node.name} />
           <span className={`flex-1 truncate ${label?.className ?? ""}`}>{node.name}</span>
           {label && <span className={`text-xs font-semibold ${label.className}`} title={label.title}>{label.letter}</span>}
         </button>
@@ -68,7 +70,37 @@ export function FileTree({ files, selectedPath, onSelect }: Props) {
     );
   };
 
-  return <ul className="py-2 font-mono text-[13px] text-ink">{buildTree(files).map((node) => renderNode(node, 0))}</ul>;
+  return <ul className="pb-2 text-[13px] text-vsc-text">{buildTree(files).map((node) => renderNode(node, 0))}</ul>;
+}
+
+function Chevron({ open }: { open: boolean }) {
+  return (
+    <svg viewBox="0 0 16 16" className={`size-4 shrink-0 text-vsc-text transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+      <path d="m6 4 4 4-4 4" />
+    </svg>
+  );
+}
+
+// a small coloured glyph per file type, in the spirit of vs code's default (seti) icons
+const ICONS: Record<string, { glyph: string; className: string }> = {
+  tsx: { glyph: "⚛", className: "text-[#61dafb] text-[13px]" },
+  jsx: { glyph: "⚛", className: "text-[#61dafb] text-[13px]" },
+  ts: { glyph: "TS", className: "text-[#519aba] text-[9px] font-bold" },
+  js: { glyph: "JS", className: "text-[#cbcb41] text-[9px] font-bold" },
+  mjs: { glyph: "JS", className: "text-[#cbcb41] text-[9px] font-bold" },
+  css: { glyph: "#", className: "text-[#519aba] text-[13px] font-bold" },
+  json: { glyph: "{}", className: "text-[#cbcb41] text-[10px] font-bold" },
+  html: { glyph: "<>", className: "text-[#e37933] text-[10px] font-bold" },
+  md: { glyph: "M↓", className: "text-[#519aba] text-[9px] font-bold" },
+};
+
+export function FileIcon({ name }: { name: string }) {
+  const icon = ICONS[name.split(".").pop()?.toLowerCase() ?? ""];
+  return (
+    <span className={`inline-flex w-4 shrink-0 justify-center leading-none ${icon?.className ?? "text-vsc-muted text-[11px]"}`} aria-hidden>
+      {icon?.glyph ?? "≡"}
+    </span>
+  );
 }
 
 // git gives us a flat list like "src/components/Card.tsx", the tree needs nested folders

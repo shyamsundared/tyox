@@ -22,7 +22,8 @@ let highlighter: Promise<HighlighterCore> | null = null;
 // created once on first use and shared, because loading the grammars is the slow part
 function getHighlighter(): Promise<HighlighterCore> {
   highlighter ??= createHighlighterCore({
-    themes: [import("shiki/themes/github-light.mjs")],
+    // vs code's default dark theme, so the code looks exactly like it does in the editor
+    themes: [import("shiki/themes/dark-plus.mjs")],
     langs: [
       import("shiki/langs/typescript.mjs"),
       import("shiki/langs/tsx.mjs"),
@@ -43,5 +44,5 @@ function getHighlighter(): Promise<HighlighterCore> {
 export async function highlightCode(code: string, path: string): Promise<string> {
   const extension = path.split(".").pop()?.toLowerCase() ?? "";
   const lang = LANGUAGE_BY_EXTENSION[extension] ?? "text";
-  return (await getHighlighter()).codeToHtml(code, { lang, theme: "github-light" });
+  return (await getHighlighter()).codeToHtml(code, { lang, theme: "dark-plus" });
 }
