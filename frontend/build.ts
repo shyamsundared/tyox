@@ -12,6 +12,8 @@ const result = await Bun.build({
   outdir,
   plugins: [tailwind],
   minify: true,
+  // lets the syntax highlighter load in its own file the first time the code tab opens
+  splitting: true,
   target: "browser",
   sourcemap: "linked",
   define: {

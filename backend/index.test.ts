@@ -60,6 +60,10 @@ mock.module("axios", () => ({
             }
             return { data: Readable.from([nextAgentEvents]) };
         },
+        get: async (url: string, config?: { params?: unknown }) => {
+            agentRequests.push({ url, body: config?.params });
+            return { data: { files: [], changedCount: 0, lastCommit: null } };
+        },
     },
 }));
 
@@ -217,5 +221,39 @@ describe("conversation API", () => {
         expect(response.status).toBe(404);
         expect(agentRequests).toHaveLength(0);
         expect(savedMessages).toHaveLength(0);
+    });
+});
+
+describe("file viewer API", () => {
+    it("lists the files of the user's own project through the agent", async () => {
+        const response = await fetch(`${baseUrl}/api/v1/projects/${project.id}/files`, { headers: await authHeaders() });
+
+        expect(response.status).toBe(200);
+        expect(agentRequests[0]?.url).toBe(`http://localhost:3001/api/v1/agent/projects/${project.id}/files`);
+    });
+
+    it("does not let one user read another user's files", async () => {
+        requestedUserId = "another-user";
+        const response = await fetch(`${baseUrl}/api/v1/projects/${project.id}/files/content?path=src/App.tsx`, { headers: await authHeaders() });
+
+        expect(response.status).toBe(404);
+        expect(agentRequests).toHaveLength(0);
+    });
+
+    it("requires a file path before calling the agent", async () => {
+        const response = await fetch(`${baseUrl}/api/v1/projects/${project.id}/files/content`, { headers: await authHeaders() });
+
+        expect(response.status).toBe(400);
+        expect(agentRequests).toHaveLength(0);
+    });
+
+    it("passes the file path to the agent as a query parameter", async () => {
+        const response = await fetch(`${baseUrl}/api/v1/projects/${project.id}/files/content?path=${encodeURIComponent("src/App.tsx")}`, { headers: await authHeaders() });
+
+        expect(response.status).toBe(200);
+        expect(agentRequests[0]).toEqual({
+            url: `http://localhost:3001/api/v1/agent/projects/${project.id}/files/content`,
+            body: { path: "src/App.tsx" },
+        });
     });
 });
