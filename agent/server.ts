@@ -61,7 +61,7 @@ async function streamRun(res: Response, run: (emit: (event: AgentClientEvent) =>
         await run(emit);
     } catch (error) {
         console.error("Agent run failed:", errorMessage(error));
-        emit({ event: "error", data: { message: "The agent ran into a problem. Check the agent logs." } });
+        emit({ event: "error", data: { message: "Something went wrong while building your app. Please try again." } });
     } finally {
         res.end();
     }

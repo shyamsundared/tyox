@@ -49,7 +49,7 @@ export async function runTestsAndBuild(projectId: string, sendUpdate: (message: 
 export async function runBrowserChecks(projectId: string, sendUpdate: (message: string) => void, deadline: number) {
     const sandbox = await getProjectSandbox(projectId);
 
-    sendUpdate("Checking the running app in Chromium...");
+    sendUpdate("Checking the app in a browser...");
     await runCheck(sandbox, projectId, "Adding swap", ADD_SWAP, deadline);
     await runCheck(sandbox, projectId, "Chromium install", "./node_modules/.bin/playwright install --with-deps chromium", deadline);
     await runCheck(sandbox, projectId, "Browser checks", "./node_modules/.bin/playwright test --reporter=line 2>&1", deadline);

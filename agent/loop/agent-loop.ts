@@ -16,6 +16,8 @@ import { runBrowserChecks, runTestsAndBuild } from "../workspace/validation";
 const MAX_TURNS = 16;
 const MAX_TOOL_CALLS = 24;
 const MAX_REPAIR_ATTEMPTS = 1;
+// what the user sees when the app still fails its checks after the repair attempt
+const PREVIEW_FAILED_MESSAGE = "Sorry, I couldn't get a working preview for this request. Try describing it a little differently, or ask for a smaller change.";
 const GEMINI_TIMEOUT_MS = 120_000;
 
 type Emit = (event: AgentClientEvent) => void;
@@ -80,7 +82,7 @@ async function runLoop(history: Step[], conversationId: string, projectId: strin
 
                 sendUpdate(describeTool(step.name, step.arguments));
                 const output = await timed(projectId, `tool ${step.name}`, () => runTool(step.name, step.arguments, projectId, deadline));
-                if (!output.success) sendUpdate("That action failed, the agent is checking the error...");
+                if (!output.success) sendUpdate("That step didn't work, trying another way...");
 
                 history.push({ type: "function_result", name: step.name, call_id: step.id, result: { output } } as FunctionResultStep);
             }
@@ -89,7 +91,7 @@ async function runLoop(history: Step[], conversationId: string, projectId: strin
                 const message = textFrom(step.content);
                 if (!message.trim()) throw new Error("Agent returned an empty response");
 
-                const storageWarning = await saveSnapshot(projectId, sendUpdate, deadline);
+                await saveSnapshot(projectId, sendUpdate, deadline);
                 try {
                     const previewUrl = await checkProject(projectId, sendUpdate, deadline);
                     emit({ event: "preview", data: { url: previewUrl } });
@@ -100,16 +102,17 @@ async function runLoop(history: Step[], conversationId: string, projectId: strin
                     // give the model one chance to fix what it built
                     if (repairAttempts < MAX_REPAIR_ATTEMPTS) {
                         repairAttempts++;
-                        sendUpdate("Validation failed, asking the agent to fix it...");
+                        sendUpdate("Found a problem, fixing it...");
                         history.push({ type: "user_input", content: [{ type: "text", text: repairPrompt(reason) }] });
                         break;
                     }
 
-                    await finish(`I couldn't get the preview working after ${MAX_REPAIR_ATTEMPTS} repair attempt. The details are in the agent logs.`, storageWarning, conversationId, emit);
+                    // the real reason is in the log above. the user gets a plain message without internals
+                    await finish(PREVIEW_FAILED_MESSAGE, conversationId, emit);
                     return;
                 }
 
-                await finish(message, storageWarning, conversationId, emit);
+                await finish(message, conversationId, emit);
                 return;
             }
         }
@@ -147,26 +150,25 @@ async function checkProject(projectId: string, sendUpdate: (message: string) => 
     return previewUrl;
 }
 
-// returns a warning for the user if the project could not be saved. a failed save shouldn't
-// fail the run because the files are still in the sandbox
-async function saveSnapshot(projectId: string, sendUpdate: (message: string) => void, deadline: number): Promise<string | null> {
+// a failed save shouldn't fail the run because the files are still in the sandbox. storage
+// problems are for us to fix, so they go to the logs and the user isn't told about S3 or E2B
+async function saveSnapshot(projectId: string, sendUpdate: (message: string) => void, deadline: number) {
     if (!isStorageEnabled()) {
-        return "S3 storage is not configured, so these changes only exist in the E2B sandbox.";
+        console.warn(`S3 storage is not configured, project ${projectId} only exists in its E2B sandbox`);
+        return;
     }
     try {
         const sandbox = await getProjectSandbox(projectId);
         await timed(projectId, "s3 save", () => saveProjectSnapshot(sandbox, projectId, deadline));
-        sendUpdate("Saved the project to S3.");
-        return null;
+        sendUpdate("Saved your project.");
     } catch (error) {
         console.error(`Could not save snapshot for project ${projectId}:`, errorMessage(error));
-        return "The project could not be saved to S3. Your changes are still in the E2B sandbox.";
     }
 }
 
-async function finish(message: string, warning: string | null, conversationId: string, emit: Emit) {
+async function finish(message: string, conversationId: string, emit: Emit) {
     await savePendingRun(conversationId, null);
-    emit({ event: "complete", data: { message: warning ? `${message}\n\n${warning}` : message } });
+    emit({ event: "complete", data: { message } });
 }
 
 function textFrom(parts: { type: string; text?: string }[] | undefined): string {
