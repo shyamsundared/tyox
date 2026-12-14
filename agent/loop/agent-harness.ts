@@ -13,11 +13,15 @@ import { isStorageEnabled, saveProjectSnapshot } from "../workspace/storage";
 import { runBrowserChecks, runTestsAndBuild } from "../workspace/validation";
 import { nextAction, type Checkpoint } from "../runs/checkpoint";
 
-// the time limit is the main protection, these catch a model that keeps going without finishing
-const MAX_TURNS = 16;
-const MAX_TOOL_CALLS = 24;
 const MAX_REPAIR_ATTEMPTS = 1;
 const GEMINI_TIMEOUT_MS = 120_000;
+
+// how much one run may use. the time limit is the main protection, the turn and tool limits
+// catch a model that keeps going without finishing. a planned request gets a budget per task
+// instead of one for everything, so a large request is several short, bounded runs
+export type Budget = { timeMs: number; maxTurns: number; maxToolCalls: number };
+export const REQUEST_BUDGET: Budget = { timeMs: RUN_TIMEOUT_MS, maxTurns: 16, maxToolCalls: 24 };
+export const TASK_BUDGET: Budget = { timeMs: RUN_TIMEOUT_MS, maxTurns: 10, maxToolCalls: 16 };
 
 // what the user sees when the app still fails its checks after the repair attempt
 const PREVIEW_FAILED_MESSAGE = "Sorry, I couldn't get a working preview for this request. Try describing it a little differently, or ask for a smaller change.";
@@ -48,6 +52,7 @@ type HarnessOptions = {
     answer?: string | null;
     // a previous attempt crashed or failed, so the files may not match the history
     recovered?: boolean;
+    budget?: Budget;
 };
 
 // what the loop should do after handling one step from the model
@@ -66,13 +71,15 @@ export class AgentHarness {
     private readonly checkpoint: Checkpoint;
     private answer: string | null;
     private needsRecoveryNote: boolean;
+    private readonly budget: Budget;
     private deadline = 0;
     private started = false;
     // the run's duration so far, from earlier attempts and before a question
     private earlierDurationMs = 0;
     private attemptStartedAt = 0;
 
-    constructor({ projectId, conversationId, checkpoint, store, emit, answer = null, recovered = false }: HarnessOptions) {
+    constructor({ projectId, conversationId, checkpoint, store, emit, answer = null, recovered = false, budget = REQUEST_BUDGET }: HarnessOptions) {
+        this.budget = budget;
         this.projectId = projectId;
         this.conversationId = conversationId;
         this.checkpoint = checkpoint;
@@ -92,7 +99,7 @@ export class AgentHarness {
         this.started = true;
         // every attempt gets the full time limit. the turn and tool counters live in the
         // checkpoint, so they still stop a run that keeps failing across attempts
-        this.deadline = Date.now() + RUN_TIMEOUT_MS;
+        this.deadline = Date.now() + this.budget.timeMs;
         this.attemptStartedAt = Date.now();
         this.earlierDurationMs = this.summary.durationMs;
 
@@ -158,8 +165,8 @@ export class AgentHarness {
     // ---- model ----
 
     private async callModel() {
-        if (this.summary.modelTurns >= MAX_TURNS) {
-            throw new Error(`Agent stopped after ${MAX_TURNS} turns without finishing. Try a more specific request.`);
+        if (this.summary.modelTurns >= this.budget.maxTurns) {
+            throw new Error(`Agent stopped after ${this.budget.maxTurns} turns without finishing. Try a more specific request.`);
         }
         this.sendUpdate(this.summary.modelTurns === 0 ? "Planning the requested page..." : "Reviewing the project...");
 
@@ -218,8 +225,8 @@ export class AgentHarness {
 
     private async executeTool(step: FunctionCallStep) {
         this.summary.toolCalls++;
-        if (this.summary.toolCalls > MAX_TOOL_CALLS) {
-            throw new Error(`Agent stopped after ${MAX_TOOL_CALLS} tool calls without finishing.`);
+        if (this.summary.toolCalls > this.budget.maxToolCalls) {
+            throw new Error(`Agent stopped after ${this.budget.maxToolCalls} tool calls without finishing.`);
         }
 
         // read and write are safe to repeat, so if we crash they simply run again from the
