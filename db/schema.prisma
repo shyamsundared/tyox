@@ -61,9 +61,18 @@ model AgentRun {
   leaseUntil     TimestamptzString?
   // a run that failed with a temporary error waits until this time before it is retried
   availableAt    TimestamptzString   @default(now())
+  // task runs: a large request is split into tasks, each its own run with its own budget,
+  // checks and saved version. tasks point at the request's run and run in position order
+  parentRunId    String?
+  position       Int?
+  title          String?
+  // the git commit a finished task saved, and its final message (the next tasks read it)
+  commitHash     String?
+  result         String?
 
   @@index([projectId, status])
   @@index([status, availableAt])
+  @@index([parentRunId])
   @@index([conversationId])
 }
 
@@ -113,9 +122,15 @@ enum ConversationType {
 }
 
 enum AgentRunStatus {
+  // a task waiting for the task before it to finish
+  PENDING
   QUEUED
   RUNNING
   WAITING
+  // a request that was split into tasks, while its tasks run
+  PLANNED
   COMPLETED
   FAILED
+  // a task that never ran because an earlier task failed
+  SKIPPED
 }
