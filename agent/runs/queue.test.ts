@@ -3,8 +3,8 @@ import { SQL } from "bun";
 import "../../db/db";
 import { newCheckpoint } from "./checkpoint";
 import {
-    answerRun, claimRun, completeRun, enqueueRun, LeaseLostError, pauseForQuestion,
-    renewLease, retryLater, saveCheckpoint, type RunRef,
+    answerRun, claimRun, completeRun, completeTask, createPlan, enqueueRun, failTask, LeaseLostError,
+    pauseForQuestion, renewLease, retryLater, saveCheckpoint, type RunRef, type TaskRef,
 } from "./queue";
 
 // runs against the real local postgres, because what matters here (SKIP LOCKED, leases,
@@ -150,4 +150,101 @@ suite("postgres run queue", () => {
         // a question isn't a failure, so the attempts start again from 1
         expect(resumed?.attempts).toBe(1);
     });
+
+    // ---- task runs ----
+
+    const PLAN = [
+        { title: "Build the product grid", description: "A grid of products" },
+        { title: "Add the cart", description: "A cart with a total" },
+        { title: "Add checkout", description: "A checkout form" },
+    ];
+
+    // claims the request and splits it into the three tasks above
+    async function planRequest() {
+        const requestId = (await enqueueRun({ projectId, conversationId, prompt: "build a shop" }))!;
+        await claim("worker-a");
+        const tasks = await createPlan({ id: requestId, conversationId, workerId: "worker-a" }, newCheckpoint([]), PLAN, "I'll build this in 3 steps");
+        return { requestId, tasks };
+    }
+
+    async function statuses(requestId: string) {
+        const rows = await sql!`SELECT position, status FROM "AgentRun" WHERE id = ${requestId} OR "parentRunId" = ${requestId} ORDER BY position NULLS FIRST`;
+        return rows.map((row: { position: number | null; status: string }) => `${row.position ?? "request"}:${row.status}`);
+    }
+
+    async function claimTask(workerId: string): Promise<TaskRef> {
+        const run = await claim(workerId);
+        if (!run?.parentRunId || run.position === null) throw new Error("expected to claim a task");
+        return { id: run.id, conversationId, workerId, parentRunId: run.parentRunId, position: run.position };
+    }
+
+    test("a plan parks the request and queues only the first task", async () => {
+        const { requestId, tasks } = await planRequest();
+
+        expect(tasks.map((task) => [task.position, task.title, task.status])).toEqual([
+            [1, "Build the product grid", "pending"],
+            [2, "Add the cart", "pending"],
+            [3, "Add checkout", "pending"],
+        ]);
+        expect(await statuses(requestId)).toEqual(["request:PLANNED", "1:QUEUED", "2:PENDING", "3:PENDING"]);
+
+        // only task 1 can be claimed, the others wait for the task before them
+        const first = await claim("worker-b");
+        expect(first?.position).toBe(1);
+        expect(await claim("worker-c")).toBeNull();
+    });
+
+    test("while a request is planned, the project can't start another run", async () => {
+        await planRequest();
+        expect(await enqueueRun({ projectId, conversationId, prompt: "something else" })).toBeNull();
+    });
+
+    test("finishing a task queues the next one, and the last one completes the request once", async () => {
+        const { requestId } = await planRequest();
+        const finalMessage = (count: number) => `All ${count} steps are done`;
+
+        const first = await claimTask("worker-b");
+        const afterFirst = await completeTask(first, newCheckpoint([]), "built the grid", "aaa1111", finalMessage);
+        expect(afterFirst.allDone).toBe(false);
+        expect(await statuses(requestId)).toEqual(["request:PLANNED", "1:COMPLETED", "2:QUEUED", "3:PENDING"]);
+
+        // a second completion of the same task (a duplicate or a stale worker) changes nothing
+        expect(completeTask(first, newCheckpoint([]), "again", null, finalMessage)).rejects.toBeInstanceOf(LeaseLostError);
+
+        await completeTask(await claimTask("worker-b"), newCheckpoint([]), "added the cart", "bbb2222", finalMessage);
+        const last = await completeTask(await claimTask("worker-b"), newCheckpoint([]), "added checkout", "ccc3333", finalMessage);
+
+        expect(last.allDone).toBe(true);
+        expect(last.tasks.map((task) => [task.status, task.version])).toEqual([["done", "aaa1111"], ["done", "bbb2222"], ["done", "ccc3333"]]);
+        expect(await statuses(requestId)).toEqual(["request:COMPLETED", "1:COMPLETED", "2:COMPLETED", "3:COMPLETED"]);
+
+        const messages = await sql!`SELECT "Content" FROM "Conversation" WHERE conversation_id = ${conversationId} ORDER BY "createdAt"`;
+        expect(messages.map((row: { Content: string }) => row.Content)).toEqual(["I'll build this in 3 steps", "All 3 steps are done"]);
+    });
+
+    test("a failed task skips the rest and fails the request, finished tasks stay done", async () => {
+        const { requestId } = await planRequest();
+        await completeTask(await claimTask("worker-b"), newCheckpoint([]), "built the grid", "aaa1111", () => "");
+
+        const tasks = await failTask(await claimTask("worker-b"), "validation failed", (list) => `stopped after ${list.filter((task) => task.status === "done").length}`);
+
+        expect(tasks.map((task) => task.status)).toEqual(["done", "failed", "skipped"]);
+        expect(await statuses(requestId)).toEqual(["request:FAILED", "1:COMPLETED", "2:FAILED", "3:SKIPPED"]);
+        // nothing is left to claim
+        expect(await claim("worker-c")).toBeNull();
+        const [last] = await sql!`SELECT "Content" FROM "Conversation" WHERE conversation_id = ${conversationId} ORDER BY "createdAt" DESC LIMIT 1`;
+        expect(last.Content).toBe("stopped after 1");
+    });
+
+    test("a question inside a task can be answered while its request is planned", async () => {
+        const { requestId } = await planRequest();
+        const task = await claimTask("worker-b");
+        await pauseForQuestion(task, newCheckpoint([]), "Which payment provider?", "call-9");
+
+        const result = await answerRun({ projectId, conversationId, callId: "call-9", answer: "Stripe" });
+        // the caller follows the request's stream, which every task publishes into
+        expect(result).toEqual({ runId: requestId });
+        expect((await claim("worker-c"))?.answer).toBe("Stripe");
+    });
 });
+
