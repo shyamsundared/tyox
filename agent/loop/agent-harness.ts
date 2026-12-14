@@ -1,8 +1,9 @@
+import { z } from "zod";
 import type { AgentClientEvent, RunSummary } from "../../shared/agent-events";
 import { client, MODEL, RUN_TIMEOUT_MS } from "../config";
 import { trimHistory } from "./context";
 import { SYSTEM_PROMPT } from "./prompt";
-import { ALL_TOOLS, BASH_TOOL, QUESTION_TOOL, READ_TOOL, WRITE_TOOL } from "../tools/definitions";
+import { ALL_TOOLS, BASH_TOOL, MAX_PLAN_TASKS, PLAN_TOOL, QUESTION_TOOL, READ_TOOL, WRITE_TOOL } from "../tools/definitions";
 import { runTool } from "../tools/executor";
 import type { FunctionResultStep, Step } from "../types";
 import { errorMessage, timed, timeLeft, withRetry } from "../utils";
@@ -12,6 +13,7 @@ import { startProjectPreview } from "../workspace/preview";
 import { isStorageEnabled, saveProjectSnapshot } from "../workspace/storage";
 import { runBrowserChecks, runTestsAndBuild } from "../workspace/validation";
 import { nextAction, type Checkpoint } from "../runs/checkpoint";
+import type { PlannedTask } from "../runs/queue";
 
 const MAX_REPAIR_ATTEMPTS = 1;
 const GEMINI_TIMEOUT_MS = 120_000;
@@ -26,12 +28,23 @@ export const TASK_BUDGET: Budget = { timeMs: RUN_TIMEOUT_MS, maxTurns: 10, maxTo
 // what the user sees when the app still fails its checks after the repair attempt
 const PREVIEW_FAILED_MESSAGE = "Sorry, I couldn't get a working preview for this request. Try describing it a little differently, or ask for a smaller change.";
 
+// the model decides the arguments, so check them before creating any runs
+const planArgs = z.object({
+    tasks: z.array(z.object({
+        title: z.string().trim().min(1).max(80),
+        description: z.string().trim().min(1).max(1500),
+    })).min(2).max(MAX_PLAN_TASKS),
+});
+
 type Emit = (event: AgentClientEvent) => void;
 type FunctionCallStep = Extract<Step, { type: "function_call" }>;
 type ModelOutputStep = Extract<Step, { type: "model_output" }>;
 
 // how the run ended, when it ended without throwing
-export type RunOutcome = "completed" | "validation_failed" | "question";
+export type RunOutcome = "completed" | "validation_failed" | "question" | "planned";
+
+// how the finish phase ended, for the store to record
+export type Completion = { kind: "completed" | "validation_failed"; message: string; commitHash: string | null };
 
 // where the harness saves its progress. the worker implements this with the AgentRun table and
 // makes every write check that it still holds the run's lease. the harness doesn't need to know
@@ -39,7 +52,11 @@ export type RunOutcome = "completed" | "validation_failed" | "question";
 export type RunStore = {
     save(checkpoint: Checkpoint): Promise<void>;
     pause(checkpoint: Checkpoint, question: string, callId: string): Promise<void>;
-    complete(checkpoint: Checkpoint, message: string): Promise<void>;
+    // splits the request into tasks. only offered to a request's own run
+    plan(checkpoint: Checkpoint, tasks: PlannedTask[]): Promise<void>;
+    // records the result and returns the chat message to show, or null. a task in the middle
+    // of a plan shows its progress in the checklist instead of a chat message
+    complete(checkpoint: Checkpoint, completion: Completion): Promise<string | null>;
 };
 
 type HarnessOptions = {
@@ -53,12 +70,17 @@ type HarnessOptions = {
     // a previous attempt crashed or failed, so the files may not match the history
     recovered?: boolean;
     budget?: Budget;
+    // the model may split this run into tasks. true for a request, false for a task
+    canPlan?: boolean;
+    // the git commit message for a task, like "Task 2/4: Add the cart"
+    commitTitle?: string;
 };
 
 // what the loop should do after handling one step from the model
 //  continue -> keep going
-//  done     -> the run paused for a question
-type StepOutcome = "continue" | "done";
+//  question -> the run paused for a question
+//  planned  -> the run was split into tasks
+type StepOutcome = "continue" | "question" | "planned";
 
 // runs one attempt of an agent run. all progress lives in the checkpoint and is saved after
 // every step, so if this process dies a new harness can pick up the same checkpoint and continue.
@@ -72,14 +94,19 @@ export class AgentHarness {
     private answer: string | null;
     private needsRecoveryNote: boolean;
     private readonly budget: Budget;
+    private readonly canPlan: boolean;
+    private readonly commitTitle: string | undefined;
     private deadline = 0;
     private started = false;
     // the run's duration so far, from earlier attempts and before a question
     private earlierDurationMs = 0;
     private attemptStartedAt = 0;
 
-    constructor({ projectId, conversationId, checkpoint, store, emit, answer = null, recovered = false, budget = REQUEST_BUDGET }: HarnessOptions) {
+    constructor({ projectId, conversationId, checkpoint, store, emit, answer = null, recovered = false,
+        budget = REQUEST_BUDGET, canPlan = false, commitTitle }: HarnessOptions) {
         this.budget = budget;
+        this.canPlan = canPlan;
+        this.commitTitle = commitTitle;
         this.projectId = projectId;
         this.conversationId = conversationId;
         this.checkpoint = checkpoint;
@@ -123,7 +150,7 @@ export class AgentHarness {
                 this.checkpoint.pending.shift();
                 this.checkpoint.history.push(action.step);
                 const outcome = await this.handleStep(action.step);
-                if (outcome === "done") return "question";
+                if (outcome !== "continue") return outcome;
                 continue;
             }
 
@@ -146,7 +173,10 @@ export class AgentHarness {
         }
         if (step.type === "function_call" && step.name === QUESTION_TOOL.name) {
             await this.askUser(step);
-            return "done";
+            return "question";
+        }
+        if (step.type === "function_call" && step.name === PLAN_TOOL.name && this.canPlan) {
+            return (await this.createPlan(step)) ? "planned" : "continue";
         }
         if (step.type === "function_call") {
             await this.executeTool(step);
@@ -168,7 +198,9 @@ export class AgentHarness {
         if (this.summary.modelTurns >= this.budget.maxTurns) {
             throw new Error(`Agent stopped after ${this.budget.maxTurns} turns without finishing. Try a more specific request.`);
         }
-        this.sendUpdate(this.summary.modelTurns === 0 ? "Planning the requested page..." : "Reviewing the project...");
+        // only a request can plan, so a run that can't is a task in the middle of a plan
+        const firstUpdate = this.canPlan ? "Planning the requested page..." : "Starting this step...";
+        this.sendUpdate(this.summary.modelTurns === 0 ? firstUpdate : "Reviewing the project...");
 
         if (this.needsRecoveryNote) {
             this.needsRecoveryNote = false;
@@ -195,7 +227,7 @@ export class AgentHarness {
                     model: MODEL,
                     input: this.checkpoint.history,
                     system_instruction: SYSTEM_PROMPT,
-                    tools: ALL_TOOLS,
+                    tools: this.planAllowed() ? [...ALL_TOOLS, PLAN_TOOL] : ALL_TOOLS,
                 }, { signal })),
             ).catch((error: unknown) => {
                 // the sdk wraps the abort in its own error, so check the signal instead of the error
@@ -264,6 +296,36 @@ export class AgentHarness {
         this.emit({ event: "question", data: { conversation_id: this.conversationId, call_id: step.id, question } });
     }
 
+    // the model split the request into tasks. bad arguments go back to the model as a tool
+    // error so it can try again. returns true when the plan was saved and the run should stop
+    private async createPlan(step: FunctionCallStep): Promise<boolean> {
+        const parsed = planArgs.safeParse(step.arguments);
+        if (!parsed.success) {
+            this.summary.failedToolCalls++;
+            this.addResult(step.id, step.name, {
+                success: false,
+                output: `The plan needs between 2 and ${MAX_PLAN_TASKS} tasks, each with a short title and a description. For a small request, make the change directly instead.`,
+            });
+            await this.save();
+            return false;
+        }
+
+        // the steps after the plan call were meant for the old run, the tasks start fresh
+        this.checkpoint.pending = [];
+        this.summary.outcome = "planned";
+        this.updateDuration();
+        await this.store.plan(this.checkpoint, parsed.data.tasks);
+        return true;
+    }
+
+    // planning only makes sense before the first change, so the tool disappears once the
+    // model has written a file or run a command
+    private planAllowed(): boolean {
+        if (!this.canPlan) return false;
+        return !this.checkpoint.history.some((step) =>
+            step.type === "function_call" && (step.name === WRITE_TOOL.name || step.name === BASH_TOOL.name));
+    }
+
     // the model says it's finished. we only believe it once the project validates
     private async finish(step: ModelOutputStep): Promise<"completed" | "validation_failed" | "repair"> {
         const message = textFrom(step.content);
@@ -292,7 +354,7 @@ export class AgentHarness {
             // the real reason is in the log above, the user gets a plain message
             await this.saveSnapshot();
             this.summary.outcome = "validation_failed";
-            await this.complete(PREVIEW_FAILED_MESSAGE);
+            await this.complete({ kind: "validation_failed", message: PREVIEW_FAILED_MESSAGE, commitHash: null });
             return "validation_failed";
         }
 
@@ -300,10 +362,10 @@ export class AgentHarness {
         this.emit({ event: "preview", data: { url: previewUrl } });
         // order matters: commit first so the s3 snapshot includes the new commit.
         // both are safe to repeat if we crash before the run is marked complete
-        await this.commitValidated(message);
+        const commitHash = await this.commitValidated(this.commitTitle ?? message);
         await this.saveSnapshot();
         this.summary.outcome = "completed";
-        await this.complete(message);
+        await this.complete({ kind: "completed", message, commitHash });
         return "completed";
     }
 
@@ -369,23 +431,25 @@ export class AgentHarness {
     }
 
     // a commit marks this version as "passed validation". if it fails the run still succeeds,
-    // the files are fine, they just stay as uncommitted changes
-    private async commitValidated(message: string) {
+    // the files are fine, they just stay as uncommitted changes. returns the short hash
+    private async commitValidated(message: string): Promise<string | null> {
         try {
             const sandbox = await getProjectSandbox(this.projectId);
             const hash = await timed(this.projectId, "git commit", () => commitAll(sandbox, message));
-            if (hash) this.sendUpdate(`Saved validated version ${hash}.`);
+            if (hash) this.sendUpdate(`Saved version ${hash}.`);
+            return hash;
         } catch (error) {
             console.error(`Could not commit project ${this.projectId}:`, errorMessage(error));
+            return null;
         }
     }
 
-    // the final message is saved in the same transaction that marks the run complete,
-    // and only then sent to the browser
-    private async complete(message: string) {
+    // the result is saved in the same transaction that marks the run complete, and only then
+    // sent to the browser. a task in the middle of a plan has no chat message of its own
+    private async complete(completion: Completion) {
         this.updateDuration();
-        await this.store.complete(this.checkpoint, message);
-        this.emit({ event: "complete", data: { message } });
+        const chatMessage = await this.store.complete(this.checkpoint, completion);
+        if (chatMessage) this.emit({ event: "complete", data: { message: chatMessage } });
     }
 
     // arrow function so it keeps `this` when passed to workspace helpers as a callback

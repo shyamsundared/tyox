@@ -205,7 +205,8 @@ app.get("/api/v1/agent/runs/:runId/events", async (req, res) => {
                 // the run is over (its final events were sent already, or have expired)
                 res.write(": keep-alive\n\n");
                 const current = await getRunStatus(runId.data);
-                if (current !== "QUEUED" && current !== "RUNNING") break;
+                // PLANNED means the request's tasks are still running and publishing here
+                if (current !== "QUEUED" && current !== "RUNNING" && current !== "PLANNED") break;
                 continue;
             }
             res.write(formatSseEvent(item.event, item.id));
