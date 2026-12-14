@@ -18,4 +18,6 @@ export type HistoryEntry = {
   id: string;
   convos: { From: "USER" | "ASSISTANT"; Content: string }[];
   pendingQuestion: PendingQuestion | null;
+  // a run that was still going when the page loaded
+  activeRunId: string | null;
 };

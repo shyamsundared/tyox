@@ -5,34 +5,45 @@ const agentOrigin = process.env.AGENT_ORIGIN ?? "http://localhost:3001";
 const headers = { "x-agent-key": process.env.AGENT_API_KEY ?? "local-development-agent-key" };
 
 // a little longer than the agent's own 5 minute limit, so the agent always gives up first
-const AGENT_TIMEOUT_MS = 330_000;
+const INITIALIZE_TIMEOUT_MS = 330_000;
+// queueing a run and reading files are quick, the agent does the slow work in the background
+const REQUEST_TIMEOUT_MS = 30_000;
+// the event stream sends a keep-alive every 15 seconds, so this much silence means it's dead
+const STREAM_IDLE_TIMEOUT_MS = 60_000;
 
 export async function initializeWorkspace(projectId: string): Promise<string> {
     const response = await axios.post<{ previewUrl: string }>(
         `${agentOrigin}/api/v1/agent/projects/${projectId}/initialize`,
         {},
-        { headers, timeout: AGENT_TIMEOUT_MS },
+        { headers, timeout: INITIALIZE_TIMEOUT_MS },
     );
     return response.data.previewUrl;
 }
-
-export async function streamFromAgent(path: "loop" | "resume", body: object): Promise<Readable> {
-    const response = await axios.post(`${agentOrigin}/api/v1/agent/${path}`, body, {
-        headers,
-        responseType: "stream",
-        timeout: AGENT_TIMEOUT_MS,
-    });
-    return response.data;
-}
-
-// file reads are quick, so they get a much shorter timeout than an agent run
-const FILES_TIMEOUT_MS = 30_000;
 
 export async function getFromAgent<T>(path: string, params?: Record<string, string>): Promise<T> {
     const response = await axios.get<T>(`${agentOrigin}/api/v1/agent/${path}`, {
         headers,
         params,
-        timeout: FILES_TIMEOUT_MS,
+        timeout: REQUEST_TIMEOUT_MS,
+    });
+    return response.data;
+}
+
+export async function postToAgent<T>(path: string, body: object): Promise<T> {
+    const response = await axios.post<T>(`${agentOrigin}/api/v1/agent/${path}`, body, {
+        headers,
+        timeout: REQUEST_TIMEOUT_MS,
+    });
+    return response.data;
+}
+
+// opens the run's event stream on the agent, continuing after lastEventId when the browser reconnects
+export async function streamRunEvents(runId: string, lastEventId: string | undefined, signal: AbortSignal): Promise<Readable> {
+    const response = await axios.get(`${agentOrigin}/api/v1/agent/runs/${runId}/events`, {
+        headers: lastEventId ? { ...headers, "last-event-id": lastEventId } : headers,
+        responseType: "stream",
+        timeout: STREAM_IDLE_TIMEOUT_MS,
+        signal,
     });
     return response.data;
 }

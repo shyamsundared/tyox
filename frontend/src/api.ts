@@ -68,33 +68,62 @@ async function readJson<T>(response: Response): Promise<T> {
   return data as T;
 }
 
-// can't use EventSource here because it only supports GET and can't send the auth header,
-// so we read the response body ourselves
-export async function streamAgent(path: string, body: unknown, onEvent: (event: AgentClientEvent) => void) {
-  const response = await fetch(`${API_URL}${path}`, {
-    method: "POST",
-    headers: headers(),
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) await readJson(response);
-  if (!response.body) throw new Error("The server returned an empty response");
+// follows a run's events until its summary arrives. if the connection drops it reconnects
+// and sends the id of the last event it got as Last-Event-ID, so nothing is missed or repeated.
+// can't use EventSource here because it can't send the auth header, so we read the body ourselves
+const MAX_RECONNECTS = 5;
 
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
+export async function watchRun(projectId: string, runId: string, onEvent: (event: AgentClientEvent) => void) {
+  let lastEventId = "";
+  let failures = 0;
+  // an error thrown by onEvent is the caller's, not a connection problem, so it isn't retried
+  let handlerError: unknown = null;
 
   while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    let received = 0;
+    try {
+      const response = await fetch(`${API_URL}/api/v1/projects/${projectId}/runs/${runId}/events`, {
+        headers: lastEventId ? { ...headers(), "Last-Event-ID": lastEventId } : headers(),
+      });
+      if (!response.ok) await readJson(response);
+      if (!response.body) throw new Error("The server returned an empty response");
 
-    // events can get split across chunks, so only handle the ones that are complete
-    buffer += decoder.decode(value, { stream: true });
-    const blocks = buffer.split("\n\n");
-    buffer = blocks.pop() ?? "";
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
 
-    for (const block of blocks) {
-      const event = parseSseEvent(block);
-      if (event) onEvent(event);
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        // events can get split across chunks, so only handle the ones that are complete
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split("\n\n");
+        buffer = blocks.pop() ?? "";
+
+        for (const block of blocks) {
+          const event = parseSseEvent(block);
+          if (!event) continue;
+          if (event.id) lastEventId = event.id;
+          received++;
+          failures = 0;
+          try {
+            onEvent(event);
+          } catch (error) {
+            handlerError = error;
+            throw error;
+          }
+          // the summary is always a run's last event
+          if (event.event === "summary") return;
+        }
+      }
+      // the server closed a quiet stream because the run is no longer active: nothing more will come
+      if (received === 0) return;
+    } catch (error) {
+      if (handlerError || error instanceof ApiError) throw error;
+      if (++failures > MAX_RECONNECTS) throw new Error("Lost the connection to the agent. Reload the page to check on the task.");
     }
+    // back off a little more after each failure, so a server that is restarting isn't flooded
+    await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** failures, 10_000)));
   }
 }

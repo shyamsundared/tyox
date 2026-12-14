@@ -12,8 +12,10 @@ let projectExists = true;
 let conversationExists = true;
 let requestedUserId = user.id;
 let nextAgentEvents = "event: complete\ndata: {\"message\":\"Done\"}\n\n";
+let runExists = true;
+const runId = "5f0c7a52-6d1e-4c7a-9f0e-2b1c3d4e5f60";
 const savedMessages: Array<Record<string, unknown>> = [];
-const agentRequests: Array<{ url: string; body: unknown }> = [];
+const agentRequests: Array<{ url: string; body: unknown; headers?: Record<string, string> }> = [];
 
 const db = {
     orm: {
@@ -39,6 +41,12 @@ const db = {
                     include: () => ({ orderBy: () => ({ all: async () => [] }) }),
                 }),
             },
+            AgentRun: {
+                where: (filters: Record<string, unknown>) => ({
+                    first: async () => runExists && (filters.id === undefined || filters.id === runId)
+                        ? { id: runId, projectId: project.id, conversationId: conversation.id, status: "RUNNING" } : undefined,
+                }),
+            },
             Conversation: {
                 create: async (input: Record<string, unknown>) => {
                     savedMessages.push(input);
@@ -58,9 +66,13 @@ mock.module("axios", () => ({
             if (url.endsWith("/initialize")) {
                 return { data: { previewUrl: "https://preview.example.test" } };
             }
-            return { data: Readable.from([nextAgentEvents]) };
+            return { data: { run_id: runId } };
         },
-        get: async (url: string, config?: { params?: unknown }) => {
+        get: async (url: string, config?: { params?: unknown; headers?: Record<string, string> }) => {
+            if (url.endsWith("/events")) {
+                agentRequests.push({ url, body: undefined, headers: config?.headers });
+                return { data: Readable.from([nextAgentEvents]) };
+            }
             agentRequests.push({ url, body: config?.params });
             return { data: { files: [], changedCount: 0, lastCommit: null } };
         },
@@ -92,6 +104,7 @@ beforeEach(() => {
     projectExists = true;
     conversationExists = true;
     nextAgentEvents = "event: complete\ndata: {\"message\":\"Done\"}\n\n";
+    runExists = true;
     savedMessages.length = 0;
     agentRequests.length = 0;
     requestedUserId = user.id;
@@ -163,30 +176,51 @@ describe("project API", () => {
 });
 
 describe("conversation API", () => {
-    it("persists a user prompt and relays completion events over SSE", async () => {
-        nextAgentEvents = [
-            "event: update\ndata: {\"message\":\"Writing the page\"}\n\n",
-            "event: complete\ndata: {\"message\":\"Done\"}\n\n",
-        ].join("");
-
+    it("persists a user prompt and queues a run instead of waiting for it", async () => {
         const response = await fetch(`${baseUrl}/api/v1/${project.id}`, {
             method: "POST",
             headers: await authHeaders({ "content-type": "application/json" }),
             body: JSON.stringify({ message: "Build a page" }),
         });
+
+        expect(response.status).toBe(202);
+        expect(await response.json()).toEqual({ run_id: runId, conversation_id: conversation.id });
+        // the assistant's reply is saved by the agent's worker now, not by this request
+        expect(savedMessages).toEqual([expect.objectContaining({ Content: "Build a page", From: "USER" })]);
+        expect(agentRequests[0]).toEqual({
+            url: "http://localhost:3001/api/v1/agent/runs",
+            body: { conversation_id: conversation.id, message: "Build a page", project_id: project.id },
+        });
+    });
+
+    it("relays a run's events and forwards Last-Event-ID so a reconnect resumes", async () => {
+        nextAgentEvents = [
+            "id: 1-0\nevent: update\ndata: {\"message\":\"Writing the page\"}\n\n",
+            "id: 2-0\nevent: complete\ndata: {\"message\":\"Done\"}\n\n",
+        ].join("");
+
+        const response = await fetch(`${baseUrl}/api/v1/projects/${project.id}/runs/${runId}/events`, {
+            headers: await authHeaders({ "last-event-id": "0-1" }),
+        });
         const stream = await response.text();
 
         expect(response.headers.get("content-type")).toContain("text/event-stream");
-        expect(stream).toContain("event: update");
-        expect(stream).toContain("event: complete");
-        expect(savedMessages).toEqual(expect.arrayContaining([
-            expect.objectContaining({ Content: "Build a page", From: "USER" }),
-            expect.objectContaining({ Content: "Done", From: "ASSISTANT" }),
-        ]));
-        expect(agentRequests[0]?.body).toMatchObject({ message: "Build a page", project_id: project.id });
+        expect(stream).toContain("id: 2-0\nevent: complete");
+        expect(agentRequests[0]?.url).toBe(`http://localhost:3001/api/v1/agent/runs/${runId}/events`);
+        expect(agentRequests[0]?.headers?.["last-event-id"]).toBe("0-1");
     });
 
-    it("stores an answer and resumes the matching conversation", async () => {
+    it("does not let one user watch another user's run", async () => {
+        runExists = false;
+        const response = await fetch(`${baseUrl}/api/v1/projects/${project.id}/runs/${runId}/events`, {
+            headers: await authHeaders(),
+        });
+
+        expect(response.status).toBe(404);
+        expect(agentRequests).toHaveLength(0);
+    });
+
+    it("stores an answer once the agent accepts it, and returns the resumed run", async () => {
         const response = await fetch(`${baseUrl}/api/v1/${project.id}/answer`, {
             method: "POST",
             headers: await authHeaders({ "content-type": "application/json" }),
@@ -196,16 +230,12 @@ describe("conversation API", () => {
                 answer: "Use a dark theme",
             }),
         });
-        const stream = await response.text();
 
-        expect(response.status).toBe(200);
-        expect(stream).toContain("event: complete");
-        expect(savedMessages).toEqual(expect.arrayContaining([
-            expect.objectContaining({ Content: "Use a dark theme", From: "USER" }),
-            expect.objectContaining({ Content: "Done", From: "ASSISTANT" }),
-        ]));
+        expect(response.status).toBe(202);
+        expect(await response.json()).toEqual({ run_id: runId, conversation_id: conversation.id });
+        expect(savedMessages).toEqual([expect.objectContaining({ Content: "Use a dark theme", From: "USER" })]);
         expect(agentRequests[0]).toEqual({
-            url: "http://localhost:3001/api/v1/agent/resume",
+            url: "http://localhost:3001/api/v1/agent/runs/answer",
             body: { project_id: project.id, conversation_id: conversation.id, call_id: "question-1", answer: "Use a dark theme" },
         });
     });

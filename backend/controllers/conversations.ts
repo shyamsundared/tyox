@@ -1,84 +1,33 @@
 import axios from "axios";
-import type { Readable } from "node:stream";
 import type { Request, Response } from "express";
 import { db } from "../../db/db";
-import { formatSseEvent, parseSseEvent } from "../../shared/agent-events";
-import { streamFromAgent } from "../agent-client";
-import { answerSchema, messageSchema } from "../schemas";
+import { formatSseEvent } from "../../shared/agent-events";
+import { postToAgent, streamRunEvents } from "../agent-client";
+import { answerSchema, messageSchema, runIdSchema } from "../schemas";
 import { findUserProject } from "./projects";
 
+// starting a run and watching it are separate requests. POST queues the run and answers
+// right away with its id; GET .../runs/:runId/events streams its progress and can be
+// opened again after a refresh or a dropped connection. the run itself never depends on
+// either connection staying open
+
 async function saveUserMessage(conversationId: string, content: string) {
-    
-        await  db.orm.public.Conversation.create({
+    await db.orm.public.Conversation.create({
         conversation_id: conversationId,
         Content: content,
         From: "USER",
         ConversationType: "TEXT_MESSAGE",
     });
-      
 }
 
-function startSse(res: Response) {
-    res.status(200);
-    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-    res.setHeader("Cache-Control", "no-cache, no-transform");
-    res.setHeader("Connection", "keep-alive");
-    res.flushHeaders();
-}
-
-function sendSseError(res: Response, error: unknown) {
-    console.error("Agent stream failed:", error instanceof Error ? error.message : error);
-    if (res.destroyed || res.writableEnded) return;
-
-    const isBusy = axios.isAxiosError(error) && error.response?.status === 409;
-    const message = isBusy
-        ? "The project is busy or this question has already been answered. Wait for the current task, then reload."
-        : "The request was interrupted by a server error.";
-    res.write(formatSseEvent({ event: "error", data: { message } }));
-    res.end();
-}
-
-// forwards the agent's events to the browser as they arrive, and saves the final
-// messages on the way through so they are still there when the page reloads
-function relayAgentStream(stream: Readable, res: Response, conversationId: string) {
-    let buffer = "";
-    let saves = Promise.resolve();
-    let saveError: unknown;
-
-    const saveAssistantMessage = (block: string) => {
-        const event = parseSseEvent(block);
-        if (event?.event !== "question" && event?.event !== "complete") return;
-
-        const isQuestion = event.event === "question";
-        // chain the saves so messages always go into the db in order
-        saves = saves.then(async () => {
-            await db.orm.public.Conversation.create({
-                conversation_id: conversationId,
-                Content: isQuestion ? event.data.question : event.data.message,
-                From: "ASSISTANT",
-                ConversationType: "TEXT_MESSAGE",
-                toolcall: isQuestion ? "QNA" : null,
-            });
-        }).catch((error) => {
-            saveError = error;
-        });
-    };
-
-    stream.setEncoding("utf8");
-    stream.on("data", (chunk: string) => {
-        // a chunk can end in the middle of an event, so keep the unfinished part for next time
-        buffer += chunk;
-        const blocks = buffer.split("\n\n");
-        buffer = blocks.pop() ?? "";
-        blocks.forEach(saveAssistantMessage);
-    });
-    stream.on("error", (error) => sendSseError(res, error));
-    stream.on("end", async () => {
-        await saves;
-        if (saveError) sendSseError(res, saveError);
-        else res.end();
-    });
-    stream.pipe(res, { end: false });
+// the agent says 409 when the project already has a run, or the question was already answered
+function sendAgentError(res: Response, error: unknown) {
+    if (axios.isAxiosError(error) && error.response?.status === 409) {
+        res.status(409).json({ error: "The project is busy or this question has already been answered. Wait for the current task, then reload." });
+        return;
+    }
+    console.error("Agent request failed:", error instanceof Error ? error.message : error);
+    res.status(502).json({ error: "Could not reach the agent." });
 }
 
 export async function getConversationHistory(req: Request<{ projectid: string }>, res: Response) {
@@ -94,12 +43,16 @@ export async function getConversationHistory(req: Request<{ projectid: string }>
             .include("convos", (convos) => convos.orderBy((conversation) => conversation.createdAt.asc()))
             .orderBy((history) => history.createdAt.asc())
             .all();
+        // a run still going after a refresh: the frontend reattaches to its events
+        const activeRun = await db.orm.public.AgentRun.where({ projectId: project.id, status: "RUNNING" }).first()
+            ?? await db.orm.public.AgentRun.where({ projectId: project.id, status: "QUEUED" }).first();
 
-        // agentState holds the agent's full history, the frontend only needs the question
+        // agentState holds the waiting run's details, the frontend only needs the question
         res.json(histories.map(({ agentState, ...history }) => {
-            if (!agentState) return { ...history, pendingQuestion: null };
+            const activeRunId = activeRun?.conversationId === history.id ? activeRun.id : null;
+            if (!agentState) return { ...history, pendingQuestion: null, activeRunId };
             const { call_id, question } = JSON.parse(agentState);
-            return { ...history, pendingQuestion: { conversation_id: history.id, call_id, question } };
+            return { ...history, pendingQuestion: { conversation_id: history.id, call_id, question }, activeRunId };
         }));
     } catch (error) {
         console.error("Could not load conversation history:", error);
@@ -125,12 +78,11 @@ export async function sendMessage(req: Request<{ projectid: string }>, res: Resp
         const conversation = await db.orm.public.ConversationHistory.create({ projectId: projectid });
         await saveUserMessage(conversation.id, message);
 
-        startSse(res);
-        const stream = await streamFromAgent("loop", { conversation_id: conversation.id, message, project_id: projectid });
-        relayAgentStream(stream, res, conversation.id);
+        const { run_id } = await postToAgent<{ run_id: string }>("runs", { conversation_id: conversation.id, message, project_id: projectid });
+        // 202 Accepted: the work was queued, not done
+        res.status(202).json({ run_id, conversation_id: conversation.id });
     } catch (error) {
-        if (!res.headersSent) startSse(res);
-        sendSseError(res, error);
+        sendAgentError(res, error);
     }
 }
 
@@ -157,13 +109,57 @@ export async function answerQuestion(req: Request<{ projectid: string }>, res: R
             res.status(404).json({ error: "conversation not found for this project" });
             return;
         }
-        await saveUserMessage(conversation_id, answer);
 
-        startSse(res);
-        const stream = await streamFromAgent("resume", { project_id: projectid, conversation_id, call_id, answer });
-        relayAgentStream(stream, res, conversation_id);
+        const { run_id } = await postToAgent<{ run_id: string }>("runs/answer", { project_id: projectid, conversation_id, call_id, answer });
+        // saved after the agent accepted it, so an answer to an old question doesn't end up in the chat
+        await saveUserMessage(conversation_id, answer);
+        res.status(202).json({ run_id, conversation_id });
     } catch (error) {
-        if (!res.headersSent) startSse(res);
-        sendSseError(res, error);
+        sendAgentError(res, error);
+    }
+}
+
+// passes the run's events from the agent to the browser. the browser's Last-Event-ID goes
+// along, so after a reconnect only the missed events are sent
+export async function watchRun(req: Request<{ projectid: string; runid: string }>, res: Response) {
+    const runId = runIdSchema.safeParse(req.params.runid);
+    if (!runId.success) {
+        res.status(400).json({ error: "invalid run id" });
+        return;
+    }
+
+    try {
+        const project = await findUserProject(req.params.projectid, req.userId);
+        const run = project && await db.orm.public.AgentRun.where({ id: runId.data, projectId: project.id }).first();
+        if (!run) {
+            res.status(404).json({ error: "run not found" });
+            return;
+        }
+
+        // when the browser leaves, stop the agent's stream too, so it stops reading redis
+        const abort = new AbortController();
+        res.on("close", () => abort.abort());
+        const stream = await streamRunEvents(runId.data, req.header("last-event-id"), abort.signal);
+
+        res.status(200);
+        res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+        res.setHeader("Cache-Control", "no-cache, no-transform");
+        res.setHeader("Connection", "keep-alive");
+        res.flushHeaders();
+
+        stream.on("error", (error) => {
+            if (abort.signal.aborted) return;
+            console.error("Run event stream failed:", error.message);
+            // the browser reconnects with its last event id, so ending is enough
+            res.end();
+        });
+        stream.pipe(res);
+    } catch (error) {
+        if (res.headersSent) {
+            res.write(formatSseEvent({ event: "error", data: { message: "The run's events were interrupted." } }));
+            res.end();
+            return;
+        }
+        sendAgentError(res, error);
     }
 }

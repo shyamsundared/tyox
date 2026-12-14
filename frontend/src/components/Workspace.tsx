@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AgentClientEvent } from "../../../shared/agent-events";
-import { ApiError, clearSession, getJson, postJson, streamAgent } from "../api";
+import { ApiError, clearSession, getJson, postJson, watchRun } from "../api";
 import type { Account, ChatMessage, HistoryEntry, PendingQuestion, Project } from "../types";
 import { ChatPanel } from "./ChatPanel";
 import { PreviewPanel } from "./PreviewPanel";
@@ -54,6 +54,7 @@ export function Workspace({ account, onSignOut }: Props) {
 
     setBusy(true);
     setError("");
+    let activeRunId: string | null = null;
     try {
       const history = await getJson<HistoryEntry[]>(`/api/v1/projects/${id}/conversations`);
       openProject(project);
@@ -63,10 +64,16 @@ export function Workspace({ account, onSignOut }: Props) {
       }))));
       // only the newest question can still be waiting for an answer
       setPending(history.findLast((entry) => entry.pendingQuestion)?.pendingQuestion ?? null);
+      activeRunId = history.find((entry) => entry.activeRunId)?.activeRunId ?? null;
     } catch (cause) {
       showError(cause);
     } finally {
       setBusy(false);
+    }
+    // the agent was still working when the page loaded (a refresh mid-run): follow it again
+    if (activeRunId) {
+      const runId = activeRunId;
+      void runAgent(id, async () => runId);
     }
   };
 
@@ -81,7 +88,7 @@ export function Workspace({ account, onSignOut }: Props) {
       setError(project.workspaceError ?? "");
       setMessages([{ role: "user", content: project.initialPrompt }]);
       setPending(null);
-      await runAgent(project.id, `/api/v1/${project.id}`, { message: project.initialPrompt });
+      await runAgent(project.id, () => startRun(`/api/v1/${project.id}`, { message: project.initialPrompt }));
     } catch (cause) {
       showError(cause);
     } finally {
@@ -116,12 +123,19 @@ export function Workspace({ account, onSignOut }: Props) {
     }
   };
 
-  const runAgent = async (id: string, path: string, body: object) => {
+  // queues a run and returns its id. the run happens in the background on the agent
+  const startRun = async (path: string, body: object) => {
+    const { run_id } = await postJson<{ run_id: string }>(path, body);
+    return run_id;
+  };
+
+  const runAgent = async (id: string, getRunId: () => Promise<string>) => {
     setBusy(true);
     setStatus("");
     setError("");
     try {
-      await streamAgent(path, body, (event) => handleEvent(event, id));
+      const runId = await getRunId();
+      await watchRun(id, runId, (event) => handleEvent(event, id));
     } catch (cause) {
       showError(cause);
     } finally {
@@ -134,9 +148,9 @@ export function Workspace({ account, onSignOut }: Props) {
     setMessages((current) => [...current, { role: "user", content: message }]);
     if (pending) {
       const { conversation_id, call_id } = pending;
-      void runAgent(projectId, `/api/v1/${projectId}/answer`, { conversation_id, call_id, answer: message });
+      void runAgent(projectId, () => startRun(`/api/v1/${projectId}/answer`, { conversation_id, call_id, answer: message }));
     } else {
-      void runAgent(projectId, `/api/v1/${projectId}`, { message });
+      void runAgent(projectId, () => startRun(`/api/v1/${projectId}`, { message }));
     }
   };
 
