@@ -54,4 +54,32 @@ export const QUESTION_TOOL: ToolDefinition = {
     },
 };
 
+export const MAX_PLAN_TASKS = 6;
+
+// offered only at the start of a request, before any file is changed. each task becomes its own
+// run with its own budget, checks and saved version, so a large request is built step by step
+export const PLAN_TOOL: ToolDefinition = {
+    type: "function",
+    name: "Create_Plan",
+    description: `Split a large request into tasks that are built one after another. Use it only when the request clearly needs several separate changes, for example several pages or several features, and call it before changing any file. Each task must be one self-contained change that leaves the app working and can be tested on its own, listed in build order, between 2 and ${MAX_PLAN_TASKS} tasks. Do not use it for small or single-feature requests; make those changes directly.`,
+    parameters: {
+        type: Type.OBJECT,
+        properties: {
+            tasks: {
+                type: Type.ARRAY,
+                description: "The tasks in build order.",
+                items: {
+                    type: Type.OBJECT,
+                    properties: {
+                        title: { type: Type.STRING, description: "A short title shown to the user, like 'Add the shopping cart'." },
+                        description: { type: Type.STRING, description: "What to build in this task and how to check it works." },
+                    },
+                    required: ["title", "description"],
+                },
+            },
+        },
+        required: ["tasks"],
+    },
+};
+
 export const ALL_TOOLS = [BASH_TOOL, READ_TOOL, WRITE_TOOL, QUESTION_TOOL];

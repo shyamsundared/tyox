@@ -37,6 +37,10 @@
             "codecId": "pg/text@1",
             "members": [
               {
+                "name": "PENDING",
+                "value": "PENDING"
+              },
+              {
                 "name": "QUEUED",
                 "value": "QUEUED"
               },
@@ -49,12 +53,20 @@
                 "value": "WAITING"
               },
               {
+                "name": "PLANNED",
+                "value": "PLANNED"
+              },
+              {
                 "name": "COMPLETED",
                 "value": "COMPLETED"
               },
               {
                 "name": "FAILED",
                 "value": "FAILED"
+              },
+              {
+                "name": "SKIPPED",
+                "value": "SKIPPED"
               }
             ]
           },
@@ -117,10 +129,38 @@
         "models": {
           "AgentRun": {
             "fields": {
+              "answer": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "attempts": {
                 "nullable": false,
                 "type": {
                   "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "availableAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-string@1",
+                  "kind": "scalar"
+                }
+              },
+              "checkpoint": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "commitHash": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
                   "kind": "scalar"
                 }
               },
@@ -159,6 +199,34 @@
                   "kind": "scalar"
                 }
               },
+              "leaseOwner": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "leaseUntil": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-string@1",
+                  "kind": "scalar"
+                }
+              },
+              "parentRunId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "position": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
               "projectId": {
                 "nullable": false,
                 "type": {
@@ -168,6 +236,13 @@
               },
               "prompt": {
                 "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "result": {
+                "nullable": true,
                 "type": {
                   "codecId": "pg/text@1",
                   "kind": "scalar"
@@ -191,6 +266,13 @@
                   "entityName": "AgentRunStatus",
                   "namespaceId": "public",
                   "plane": "domain"
+                }
+              },
+              "title": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
                 }
               },
               "updatedAt": {
@@ -237,8 +319,20 @@
             },
             "storage": {
               "fields": {
+                "answer": {
+                  "column": "answer"
+                },
                 "attempts": {
                   "column": "attempts"
+                },
+                "availableAt": {
+                  "column": "availableAt"
+                },
+                "checkpoint": {
+                  "column": "checkpoint"
+                },
+                "commitHash": {
+                  "column": "commitHash"
                 },
                 "conversationId": {
                   "column": "conversationId"
@@ -255,17 +349,35 @@
                 "id": {
                   "column": "id"
                 },
+                "leaseOwner": {
+                  "column": "leaseOwner"
+                },
+                "leaseUntil": {
+                  "column": "leaseUntil"
+                },
+                "parentRunId": {
+                  "column": "parentRunId"
+                },
+                "position": {
+                  "column": "position"
+                },
                 "projectId": {
                   "column": "projectId"
                 },
                 "prompt": {
                   "column": "prompt"
                 },
+                "result": {
+                  "column": "result"
+                },
                 "startedAt": {
                   "column": "startedAt"
                 },
                 "status": {
                   "column": "status"
+                },
+                "title": {
+                  "column": "title"
                 },
                 "updatedAt": {
                   "column": "updatedAt"
@@ -809,12 +921,17 @@
             "AgentRun": {
               "checks": [
                 {
-                  "expression": "\"status\" IN ('QUEUED', 'RUNNING', 'WAITING', 'COMPLETED', 'FAILED')",
-                  "name": "AgentRun_status_check_9ab90759",
+                  "expression": "\"status\" IN ('PENDING', 'QUEUED', 'RUNNING', 'WAITING', 'PLANNED', 'COMPLETED', 'FAILED', 'SKIPPED')",
+                  "name": "AgentRun_status_check_9e017c4b",
                   "prefix": "AgentRun_status_check"
                 }
               ],
               "columns": {
+                "answer": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "attempts": {
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
@@ -823,6 +940,25 @@
                     "value": 0
                   },
                   "nullable": false
+                },
+                "availableAt": {
+                  "codecId": "pg/timestamptz-string@1",
+                  "dataType": "pg/timestamptz",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false
+                },
+                "checkpoint": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "commitHash": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
                 },
                 "conversationId": {
                   "codecId": "pg/text@1",
@@ -853,6 +989,26 @@
                   "dataType": "pg/text",
                   "nullable": false
                 },
+                "leaseOwner": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "leaseUntil": {
+                  "codecId": "pg/timestamptz-string@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true
+                },
+                "parentRunId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "position": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "nullable": true
+                },
                 "projectId": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -862,6 +1018,11 @@
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
                   "nullable": false
+                },
+                "result": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
                 },
                 "startedAt": {
                   "codecId": "pg/timestamptz-string@1",
@@ -882,6 +1043,11 @@
                     "namespaceId": "public",
                     "plane": "storage"
                   }
+                },
+                "title": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
                 },
                 "updatedAt": {
                   "codecId": "pg/timestamptz-string@1",
@@ -944,6 +1110,14 @@
                 },
                 {
                   "columns": [
+                    "parentRunId"
+                  ],
+                  "name": "AgentRun_parentRunId_idx_70091b9f",
+                  "prefix": "AgentRun_parentRunId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
                     "projectId"
                   ],
                   "name": "AgentRun_projectId_idx_a96e4d92",
@@ -957,6 +1131,15 @@
                   ],
                   "name": "AgentRun_projectId_status_idx_57a5993e",
                   "prefix": "AgentRun_projectId_status_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "status",
+                    "availableAt"
+                  ],
+                  "name": "AgentRun_status_availableAt_idx_98697328",
+                  "prefix": "AgentRun_status_availableAt_idx",
                   "unique": false
                 }
               ],
@@ -1370,11 +1553,14 @@
             "AgentRunStatus": {
               "kind": "valueSet",
               "values": [
+                "PENDING",
                 "QUEUED",
                 "RUNNING",
                 "WAITING",
+                "PLANNED",
                 "COMPLETED",
-                "FAILED"
+                "FAILED",
+                "SKIPPED"
               ]
             },
             "ConversationType": {
@@ -1408,7 +1594,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "1b18ec3fb0b67928881fd287ccf4a578fa7f4dd4f28ac062cee6ab924e4710b6"
+    "storageHash": "4851167f2a2cea1128b44758a37be32199f190cf699515ddc83e62f78926007d"
   },
   "execution": {
     "executionHash": "05567cd82be3cb5d02dbf09cb3decc9551dfe315b4821af5a76009454b247f85",

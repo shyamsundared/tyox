@@ -21,3 +21,5 @@ export const answerSchema = z.object({
     call_id: z.string().min(1, "call_id is required"),
     answer: z.string().trim().min(1, "answer is required").max(20_000, "answer is too long"),
 });
+
+export const runIdSchema = z.string().uuid();

@@ -1,0 +1,20 @@
+# redis for local development. it carries the live event stream of each agent run.
+#   docker compose -f compose.local-redis.yaml up -d
+services:
+  redis:
+    image: redis:7-alpine
+    # appendonly: events survive a redis restart. losing them would only cost
+    # some progress messages, the runs themselves are in postgres
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - tyox-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  tyox-redis-data:

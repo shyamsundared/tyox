@@ -1,6 +1,6 @@
 # Architecture
 
-![Architecture sketch](docs/architecture-sketch.png)
+![Architecture sketch](docs/architecture.png)
 
 ## What happens when you send a prompt
 
