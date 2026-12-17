@@ -1,6 +1,9 @@
-import { useState } from "react";
-import { postJson, saveSession } from "../api";
+import { useEffect, useState } from "react";
+import { postJson, saveSession, waitForBackend } from "../api";
 import type { Account } from "../types";
+
+// an awake backend answers much faster than this, so the message only shows when it was asleep
+const WAKING_MESSAGE_DELAY_MS = 1_500;
 
 type Props = {
   notice: string;
@@ -11,7 +14,14 @@ export function LoginPage({ notice, onLogin }: Props) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [waking, setWaking] = useState(false);
   const [error, setError] = useState("");
+
+  // start waking the backend while the user is still typing. submit waits for it and
+  // shows any error, so a failure here can be ignored
+  useEffect(() => {
+    waitForBackend().catch(() => {});
+  }, []);
 
   const canSubmit = !busy && username.trim() !== "" && password !== "";
 
@@ -19,7 +29,12 @@ export function LoginPage({ notice, onLogin }: Props) {
     if (!canSubmit) return;
     setBusy(true);
     setError("");
+    const wakingTimer = setTimeout(() => setWaking(true), WAKING_MESSAGE_DELAY_MS);
     try {
+      // checked again here because the backend can fall asleep while this page is open
+      await waitForBackend();
+      clearTimeout(wakingTimer);
+      setWaking(false);
       const { token, ...account } = await postJson<Account & { token: string }>(`/api/v1/${action}`, {
         username: username.trim(),
         password,
@@ -29,6 +44,9 @@ export function LoginPage({ notice, onLogin }: Props) {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
       setBusy(false);
+    } finally {
+      clearTimeout(wakingTimer);
+      setWaking(false);
     }
   };
 
@@ -55,6 +73,8 @@ export function LoginPage({ notice, onLogin }: Props) {
           </div>
 
           {(error || notice) && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{error || notice}</p>}
+
+          {waking && <p role="status" className="text-sm text-muted">Waking up the server. This can take up to a minute...</p>}
 
           <button type="submit" disabled={!canSubmit} className="rounded-lg bg-ink py-2 font-medium text-offwhite hover:bg-ink/85 disabled:opacity-50">
             {busy ? "Please wait..." : "Sign in"}

@@ -46,6 +46,27 @@ function headers(): Record<string, string> {
   };
 }
 
+// the production backend sleeps when nobody uses it, and requests can fail while it wakes up.
+// this asks /health until it answers. /health changes nothing, so it is safe to repeat,
+// unlike signup: repeating a signup that did go through would say the username is taken
+const WAKE_TIMEOUT_MS = 90_000;
+const HEALTH_TIMEOUT_MS = 15_000;
+const HEALTH_RETRY_MS = 2_000;
+
+export async function waitForBackend(): Promise<void> {
+  const deadline = Date.now() + WAKE_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`${API_URL}/health`, { cache: "no-store", signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) });
+      if (response.ok) return;
+    } catch {
+      // not awake yet, or this attempt took too long. try again below
+    }
+    await new Promise((resolve) => setTimeout(resolve, HEALTH_RETRY_MS));
+  }
+  throw new Error("The server isn't responding. Please try again in a minute.");
+}
+
 export async function getJson<T>(path: string): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, { headers: headers() });
   return readJson<T>(response);
