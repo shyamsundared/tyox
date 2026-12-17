@@ -2,7 +2,7 @@
 
 Tyox is a Lovable style AI app builder. You describe an app in a chat, a Gemini agent writes the React code inside an E2B sandbox, runs the tests and build, and shows you a live preview.
 
-![Architecture sketch](docs/architecture-sketch.png)
+![Tyox architecture: the browser sends a prompt through the backend to the agent, which queues a run in Postgres. A worker runs the agent loop against an E2B sandbox and streams progress back through Redis.](docs/architecture.png)
 
 ## Features
 
@@ -27,7 +27,16 @@ There are three services. See [architecture.md](architecture.md) for more detail
 - `backend` - auth, projects and chat history. Forwards agent events to the browser
 - `agent` - runs the agent loop and talks to Gemini and E2B. Only the backend can call it
 
-The main code to read is [agent/loop/agent-loop.ts](agent/loop/agent-loop.ts).
+What happens when you send a prompt (the numbers match the diagram):
+
+1. The browser sends the prompt to the backend, which checks that you own the project.
+2. The backend asks the agent to start a run and gets a run id back right away.
+3. The agent API adds the run to a queue in Postgres.
+4. A worker claims the run and starts the agent loop. It saves a checkpoint after every step, so another worker can continue the run after a crash.
+
+While the run is going, the worker publishes its progress to Redis and the browser follows it over SSE. When Gemini says it's done, the app has to pass its tests, build and browser checks before the version is committed and saved to S3.
+
+The main code to read is [agent/loop/agent-harness.ts](agent/loop/agent-harness.ts) (the loop) and [agent/runs/worker.ts](agent/runs/worker.ts) (the queue worker). The diagram's source is [docs/architecture.excalidraw](docs/architecture.excalidraw), which you can open at [excalidraw.com](https://excalidraw.com).
 
 ## Project structure
 
