@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { login, signup } from "./controllers/auth";
+import { demoLogin, login, signup } from "./controllers/auth";
 import { answerQuestion, getConversationHistory, sendMessage, watchRun } from "./controllers/conversations";
 import { listFiles, readFile } from "./controllers/files";
 import { createProject, listUserProjects } from "./controllers/projects";
@@ -9,6 +9,7 @@ const routes = Router();
 
 routes.post("/signup", signup);
 routes.post("/login", login);
+routes.post("/demo", demoLogin);
 
 routes.use(authenticate);
 routes.post("/projects", createProject);

@@ -1,66 +1,36 @@
-import { useEffect, useState } from "react";
-import { postJson, saveSession, waitForBackend } from "../api";
+import { useState } from "react";
 import type { Account } from "../types";
-
-// an awake backend answers much faster than this, so the message only shows when it was asleep
-const WAKING_MESSAGE_DELAY_MS = 1_500;
+import { DEMO_PROJECTS, DEMO_PROMPTS, useLogin } from "../useLogin";
 
 type Props = {
   notice: string;
   onLogin: (account: Account) => void;
+  onBack: () => void;
 };
 
-export function LoginPage({ notice, onLogin }: Props) {
+export function LoginPage({ notice, onLogin, onBack }: Props) {
+  const { busy, waking, error, submit } = useLogin(onLogin);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [waking, setWaking] = useState(false);
-  const [error, setError] = useState("");
-
-  // start waking the backend while the user is still typing. submit waits for it and
-  // shows any error, so a failure here can be ignored
-  useEffect(() => {
-    waitForBackend().catch(() => {});
-  }, []);
 
   const canSubmit = !busy && username.trim() !== "" && password !== "";
-
-  const submit = async (action: "login" | "signup") => {
-    if (!canSubmit) return;
-    setBusy(true);
-    setError("");
-    const wakingTimer = setTimeout(() => setWaking(true), WAKING_MESSAGE_DELAY_MS);
-    try {
-      // checked again here because the backend can fall asleep while this page is open
-      await waitForBackend();
-      clearTimeout(wakingTimer);
-      setWaking(false);
-      const { token, ...account } = await postJson<Account & { token: string }>(`/api/v1/${action}`, {
-        username: username.trim(),
-        password,
-      });
-      saveSession(token, account);
-      onLogin(account);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-      setBusy(false);
-    } finally {
-      clearTimeout(wakingTimer);
-      setWaking(false);
-    }
+  const signIn = (action: "login" | "signup") => {
+    if (canSubmit) void submit(action, { username: username.trim(), password });
   };
 
   return (
     <main className="min-h-screen flex items-center justify-center bg-cream p-4">
       <div className="w-full max-w-sm">
         <div className="text-center mb-8">
-          <h1 className="text-4xl font-bold tracking-tight text-ink">tyox</h1>
+          <h1 className="text-4xl font-bold tracking-tight text-ink">
+            <button type="button" onClick={onBack} aria-label="tyox, back to the home page">tyox</button>
+          </h1>
           <p className="mt-2 text-muted">Describe an app. Get a live preview.</p>
         </div>
 
         <form
           className="flex flex-col gap-4 rounded-2xl border border-line bg-offwhite p-8 shadow-sm"
-          onSubmit={(event) => { event.preventDefault(); void submit("login"); }}
+          onSubmit={(event) => { event.preventDefault(); signIn("login"); }}
         >
           <div className="flex flex-col gap-1">
             <label htmlFor="username" className="text-sm font-medium text-ink/80">Username</label>
@@ -79,10 +49,17 @@ export function LoginPage({ notice, onLogin }: Props) {
           <button type="submit" disabled={!canSubmit} className="rounded-lg bg-ink py-2 font-medium text-offwhite hover:bg-ink/85 disabled:opacity-50">
             {busy ? "Please wait..." : "Sign in"}
           </button>
-          <button type="button" disabled={!canSubmit} className="rounded-lg border border-ink/40 py-2 font-medium text-ink hover:bg-ink/5 disabled:opacity-50" onClick={() => void submit("signup")}>
+          <button type="button" disabled={!canSubmit} className="rounded-lg border border-ink/40 py-2 font-medium text-ink hover:bg-ink/5 disabled:opacity-50" onClick={() => signIn("signup")}>
             Create account
           </button>
         </form>
+
+        <div className="mt-4 flex flex-col items-center gap-2 text-center">
+          <button type="button" disabled={busy} className="w-full rounded-lg bg-blue-600 py-2 font-medium text-white hover:bg-blue-700 disabled:opacity-50" onClick={() => void submit("demo")}>
+            Try the demo, no signup needed
+          </button>
+          <p className="text-xs text-muted">A guest account with {DEMO_PROJECTS} projects and {DEMO_PROMPTS} prompts.</p>
+        </div>
       </div>
     </main>
   );
