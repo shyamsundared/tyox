@@ -1,0 +1,74 @@
+# Render Blueprint for Tyox: backend, agent, Postgres and Redis on Render's free plan.
+# The frontend is deployed separately on Vercel (see frontend/vercel.json and deploy/README.md).
+# Everything is in one region so the services reach Postgres and Redis over the private network.
+
+databases:
+  - name: tyox-db
+    plan: free
+    region: oregon
+    postgresMajorVersion: "16"
+
+services:
+  # redis for the live events of agent runs. the free plan keeps data in memory only and may
+  # restart at any time. that's fine here: events are progress messages, runs live in postgres
+  - type: keyvalue
+    name: tyox-redis
+    plan: free
+    region: oregon
+    # no outside connections, only services in this workspace
+    ipAllowList: []
+
+  # a free web service, so it has a public url. free services can't receive private network
+  # traffic, and private services aren't free. only callers with AGENT_API_KEY get through
+  - type: web
+    name: tyox-agent
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerContext: .
+    dockerfilePath: ./deploy/agent.Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tyox-db
+          property: connectionString
+      - key: AGENT_API_KEY
+        generateValue: true
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: tyox-redis
+          property: connectionString
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: E2B_API_KEY
+        sync: false
+
+  - type: web
+    name: tyox-backend
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerContext: .
+    dockerfilePath: ./deploy/backend.Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tyox-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      # copied from the agent, so the two always match
+      - key: AGENT_API_KEY
+        fromService:
+          type: web
+          name: tyox-agent
+          envVarKey: AGENT_API_KEY
+      # the agent's public url, e.g. https://tyox-agent.onrender.com
+      - key: AGENT_ORIGIN
+        sync: false
+      # the vercel url of the frontend, e.g. https://tyox.vercel.app (no trailing slash)
+      - key: FRONTEND_ORIGIN
+        sync: false
