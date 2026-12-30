@@ -11,6 +11,19 @@ type Props = {
   onSignOut: (expired: boolean) => void;
 };
 
+// turns a saved conversation into chat messages. a planned request's checklist goes right after
+// its first assistant message, which is the plan announcement
+function historyMessages(entry: HistoryEntry): ChatMessage[] {
+  const messages: ChatMessage[] = entry.convos.map((message) => ({
+    role: message.From === "USER" ? "user" : "assistant",
+    content: message.Content,
+  }));
+  if (entry.tasks.length === 0) return messages;
+  const planAt = messages.findIndex((message) => message.role === "assistant");
+  messages.splice(planAt === -1 ? messages.length : planAt + 1, 0, { role: "plan", tasks: entry.tasks });
+  return messages;
+}
+
 // every plan event carries the whole list, so update the checklist that has the same tasks
 // in place, or add it when it's the first event of a new plan
 function withPlan(messages: ChatMessage[], tasks: TaskInfo[]): ChatMessage[] {
@@ -67,10 +80,7 @@ export function Workspace({ account, onSignOut }: Props) {
     try {
       const history = await getJson<HistoryEntry[]>(`/api/v1/projects/${id}/conversations`);
       openProject(project);
-      setMessages(history.flatMap((entry) => entry.convos.map((message): ChatMessage => ({
-        role: message.From === "USER" ? "user" : "assistant",
-        content: message.Content,
-      }))));
+      setMessages(history.flatMap(historyMessages));
       // only the newest question can still be waiting for an answer
       setPending(history.findLast((entry) => entry.pendingQuestion)?.pendingQuestion ?? null);
       activeRunId = history.find((entry) => entry.activeRunId)?.activeRunId ?? null;

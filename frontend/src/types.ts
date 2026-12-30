@@ -26,4 +26,6 @@ export type HistoryEntry = {
   pendingQuestion: PendingQuestion | null;
   // a run that was still going when the page loaded
   activeRunId: string | null;
+  // the checklist, when this conversation's request was split into tasks
+  tasks: TaskInfo[];
 };
