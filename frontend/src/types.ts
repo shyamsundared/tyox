@@ -2,6 +2,8 @@ export type { FileChange, FileContentResponse, ProjectFile, ProjectFilesResponse
 
 export type Account = { id: string; username: string };
 
+export type { TaskInfo } from "../../shared/agent-events";
+
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 
 export type PendingQuestion = { conversation_id: string; call_id: string; question: string };
