@@ -1,8 +1,9 @@
 import axios from "axios";
 import type { Request, Response } from "express";
 import { db } from "../../db/db";
-import { formatSseEvent } from "../../shared/agent-events";
+import { formatSseEvent, toTaskInfo, type TaskInfo } from "../../shared/agent-events";
 import { postToAgent, streamRunEvents } from "../agent-client";
+import { demoLimitReached } from "../demo";
 import { answerSchema, messageSchema, runIdSchema } from "../schemas";
 import { findUserProject } from "./projects";
 
@@ -10,6 +11,9 @@ import { findUserProject } from "./projects";
 // right away with its id; GET .../runs/:runId/events streams its progress and can be
 // opened again after a refresh or a dropped connection. the run itself never depends on
 // either connection staying open
+
+// PLANNED: the request was split into tasks that are still running
+const ACTIVE_STATUSES = ["QUEUED", "RUNNING", "PLANNED"];
 
 async function saveUserMessage(conversationId: string, content: string) {
     await db.orm.public.Conversation.create({
@@ -43,16 +47,34 @@ export async function getConversationHistory(req: Request<{ projectid: string }>
             .include("convos", (convos) => convos.orderBy((conversation) => conversation.createdAt.asc()))
             .orderBy((history) => history.createdAt.asc())
             .all();
-        // a run still going after a refresh: the frontend reattaches to its events
-        const activeRun = await db.orm.public.AgentRun.where({ projectId: project.id, status: "RUNNING" }).first()
-            ?? await db.orm.public.AgentRun.where({ projectId: project.id, status: "QUEUED" }).first();
+        // only the columns the chat needs, not each run's checkpoint
+        const runs = await db.orm.public.AgentRun
+            .where({ projectId: project.id })
+            .select("id", "conversationId", "parentRunId", "status", "position", "title", "commitHash", "createdAt")
+            .all();
+        // a request still going after a refresh: the frontend reattaches to its events. tasks
+        // are skipped because every task publishes into its request's stream
+        const requests = runs.filter((run) => !run.parentRunId);
+        const activeRun = requests.find((run) => ACTIVE_STATUSES.includes(run.status));
+        // the checklist of the newest planned request in each conversation
+        const tasksFor = (conversationId: string): TaskInfo[] => {
+            const latest = requests
+                .filter((run) => run.conversationId === conversationId)
+                .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+            if (!latest) return [];
+            return runs
+                .filter((run) => run.parentRunId === latest.id)
+                .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+                .map((run) => toTaskInfo({ id: run.id, position: run.position ?? 0, title: run.title ?? "", status: run.status, commitHash: run.commitHash ?? null }));
+        };
 
         // agentState holds the waiting run's details, the frontend only needs the question
         res.json(histories.map(({ agentState, ...history }) => {
             const activeRunId = activeRun?.conversationId === history.id ? activeRun.id : null;
-            if (!agentState) return { ...history, pendingQuestion: null, activeRunId };
+            const tasks = tasksFor(history.id);
+            if (!agentState) return { ...history, pendingQuestion: null, activeRunId, tasks };
             const { call_id, question } = JSON.parse(agentState);
-            return { ...history, pendingQuestion: { conversation_id: history.id, call_id, question }, activeRunId };
+            return { ...history, pendingQuestion: { conversation_id: history.id, call_id, question }, activeRunId, tasks };
         }));
     } catch (error) {
         console.error("Could not load conversation history:", error);
@@ -73,6 +95,11 @@ export async function sendMessage(req: Request<{ projectid: string }>, res: Resp
         const project = await findUserProject(projectid, req.userId);
         if (!project) {
             res.status(404).json({ error: "project not found" });
+            return;
+        }
+        const limit = req.isDemo && req.userId ? await demoLimitReached(req.userId, "prompt") : null;
+        if (limit) {
+            res.status(429).json({ error: limit });
             return;
         }
         const conversation = await db.orm.public.ConversationHistory.create({ projectId: projectid });

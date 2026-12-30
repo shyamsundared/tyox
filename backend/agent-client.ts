@@ -4,10 +4,11 @@ import type { Readable } from "node:stream";
 const agentOrigin = process.env.AGENT_ORIGIN ?? "http://localhost:3001";
 const headers = { "x-agent-key": process.env.AGENT_API_KEY ?? "local-development-agent-key" };
 
-// a little longer than the agent's own 5 minute limit, so the agent always gives up first
+// a little longer than the agent's 5 minute limit for setting up a workspace, so the agent always gives up first
 const INITIALIZE_TIMEOUT_MS = 330_000;
-// queueing a run and reading files are quick, the agent does the slow work in the background
-const REQUEST_TIMEOUT_MS = 30_000;
+// queueing a run and reading files are quick, but a sleeping agent on a free host can take
+// close to a minute to wake up before it answers
+const REQUEST_TIMEOUT_MS = 90_000;
 // the event stream sends a keep-alive every 15 seconds, so this much silence means it's dead
 const STREAM_IDLE_TIMEOUT_MS = 60_000;
 

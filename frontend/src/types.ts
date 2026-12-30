@@ -2,7 +2,13 @@ export type { FileChange, FileContentResponse, ProjectFile, ProjectFilesResponse
 
 export type Account = { id: string; username: string };
 
-export type ChatMessage = { role: "user" | "assistant"; content: string };
+import type { TaskInfo } from "../../shared/agent-events";
+export type { TaskInfo } from "../../shared/agent-events";
+
+// a chat bubble, or the checklist of a request that was split into tasks
+export type ChatMessage =
+  | { role: "user" | "assistant"; content: string }
+  | { role: "plan"; tasks: TaskInfo[] };
 
 export type PendingQuestion = { conversation_id: string; call_id: string; question: string };
 
@@ -20,4 +26,6 @@ export type HistoryEntry = {
   pendingQuestion: PendingQuestion | null;
   // a run that was still going when the page loaded
   activeRunId: string | null;
+  // the checklist, when this conversation's request was split into tasks
+  tasks: TaskInfo[];
 };

@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { db } from "../../db/db";
 import { initializeWorkspace } from "../agent-client";
+import { demoLimitReached } from "../demo";
 import { createProjectSchema } from "../schemas";
 
 // returns nothing when the project doesn't exist or belongs to someone else,
@@ -17,6 +18,12 @@ export async function createProject(req: Request, res: Response) {
     }
 
     try {
+        const limit = req.isDemo && req.userId ? await demoLimitReached(req.userId, "project") : null;
+        if (limit) {
+            res.status(429).json({ error: limit });
+            return;
+        }
+
         const { title, initialPrompt } = result.data;
         const project = await db.orm.public.Project.create({ userid: req.userId, title, initialPrompt });
 

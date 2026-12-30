@@ -13,6 +13,8 @@ let conversationExists = true;
 let requestedUserId = user.id;
 let nextAgentEvents = "event: complete\ndata: {\"message\":\"Done\"}\n\n";
 let runExists = true;
+let historyEntries: Array<Record<string, unknown>> = [];
+let projectRuns: Array<Record<string, unknown>> = [];
 const runId = "5f0c7a52-6d1e-4c7a-9f0e-2b1c3d4e5f60";
 const savedMessages: Array<Record<string, unknown>> = [];
 const agentRequests: Array<{ url: string; body: unknown; headers?: Record<string, string> }> = [];
@@ -38,13 +40,14 @@ const db = {
                 create: async () => conversation,
                 where: () => ({
                     first: async () => conversationExists ? conversation : undefined,
-                    include: () => ({ orderBy: () => ({ all: async () => [] }) }),
+                    include: () => ({ orderBy: () => ({ all: async () => historyEntries }) }),
                 }),
             },
             AgentRun: {
                 where: (filters: Record<string, unknown>) => ({
                     first: async () => runExists && (filters.id === undefined || filters.id === runId)
                         ? { id: runId, projectId: project.id, conversationId: conversation.id, status: "RUNNING" } : undefined,
+                    select: () => ({ all: async () => projectRuns }),
                 }),
             },
             Conversation: {
@@ -105,6 +108,8 @@ beforeEach(() => {
     conversationExists = true;
     nextAgentEvents = "event: complete\ndata: {\"message\":\"Done\"}\n\n";
     runExists = true;
+    historyEntries = [];
+    projectRuns = [];
     savedMessages.length = 0;
     agentRequests.length = 0;
     requestedUserId = user.id;
@@ -240,6 +245,25 @@ describe("conversation API", () => {
         });
     });
 
+    it("returns a planned request's tasks in order, and the request to reattach to", async () => {
+        historyEntries = [{ id: conversation.id, projectId: project.id, agentState: null, convos: [] }];
+        projectRuns = [
+            { id: "request-1", conversationId: conversation.id, parentRunId: null, status: "PLANNED", position: null, title: null, commitHash: null, createdAt: "2026-12-13T10:00:00Z" },
+            { id: "task-2", conversationId: conversation.id, parentRunId: "request-1", status: "RUNNING", position: 2, title: "Add the cart", commitHash: null, createdAt: "2026-12-13T10:00:01Z" },
+            { id: "task-1", conversationId: conversation.id, parentRunId: "request-1", status: "COMPLETED", position: 1, title: "Build the product grid", commitHash: "a3f9c21", createdAt: "2026-12-13T10:00:01Z" },
+        ];
+
+        const response = await fetch(`${baseUrl}/api/v1/projects/${project.id}/conversations`, { headers: await authHeaders() });
+        const [entry] = (await response.json()) as Array<{ activeRunId: string | null; tasks: unknown[] }>;
+
+        // the request, not a task: every task publishes into the request's event stream
+        expect(entry?.activeRunId).toBe("request-1");
+        expect(entry?.tasks).toEqual([
+            { id: "task-1", position: 1, title: "Build the product grid", status: "done", version: "a3f9c21" },
+            { id: "task-2", position: 2, title: "Add the cart", status: "running", version: null },
+        ]);
+    });
+
     it("does not resume a conversation belonging to another project", async () => {
         conversationExists = false;
         const response = await fetch(`${baseUrl}/api/v1/another-project/answer`, {
@@ -285,5 +309,73 @@ describe("file viewer API", () => {
             url: `http://localhost:3001/api/v1/agent/projects/${project.id}/files/content`,
             body: { path: "src/App.tsx" },
         });
+    });
+});
+
+const { DEMO_LIMITS, resetGuestSlots } = await import("./demo");
+
+describe("demo login", () => {
+    const demoHeaders = () => ({
+        authorization: `Bearer ${jwt.sign({ sub: user.id, demo: true }, process.env.JWT_SECRET!, { algorithm: "HS256", expiresIn: "24h" })}`,
+        "content-type": "application/json",
+    });
+    const requestRuns = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `run-${index}`, parentRunId: null }));
+
+    beforeEach(() => resetGuestSlots());
+
+    it("creates a guest account and returns a token marked as demo", async () => {
+        const response = await fetch(`${baseUrl}/api/v1/demo`, { method: "POST" });
+        expect(response.status).toBe(201);
+        const body = await response.json() as { token: string };
+        const payload = jwt.verify(body.token, process.env.JWT_SECRET!) as { sub: string; demo?: boolean };
+        expect(payload.demo).toBe(true);
+    });
+
+    it("stops creating guests once today's limit is used up", async () => {
+        for (let index = 0; index < DEMO_LIMITS.guestsPerDay; index += 1) {
+            expect((await fetch(`${baseUrl}/api/v1/demo`, { method: "POST" })).status).toBe(201);
+        }
+        expect((await fetch(`${baseUrl}/api/v1/demo`, { method: "POST" })).status).toBe(429);
+    });
+
+    it("rejects a guest's prompt once its prompts are used up, without calling the agent", async () => {
+        projectRuns = requestRuns(DEMO_LIMITS.promptsPerGuest);
+        const response = await fetch(`${baseUrl}/api/v1/${project.id}`, {
+            method: "POST",
+            headers: demoHeaders(),
+            body: JSON.stringify({ message: "one more" }),
+        });
+        expect(response.status).toBe(429);
+        expect(agentRequests).toHaveLength(0);
+    });
+
+    it("counts a planned request's tasks as part of one prompt", async () => {
+        const tasks = Array.from({ length: 5 }, (_, index) => ({ id: `task-${index}`, parentRunId: "run-0" }));
+        projectRuns = [...requestRuns(DEMO_LIMITS.promptsPerGuest - 1), ...tasks];
+        const response = await fetch(`${baseUrl}/api/v1/${project.id}`, {
+            method: "POST",
+            headers: demoHeaders(),
+            body: JSON.stringify({ message: "last one" }),
+        });
+        expect(response.status).toBe(202);
+    });
+
+    it("doesn't limit regular accounts", async () => {
+        projectRuns = requestRuns(DEMO_LIMITS.promptsPerGuest * 2);
+        const response = await fetch(`${baseUrl}/api/v1/${project.id}`, {
+            method: "POST",
+            headers: await authHeaders({ "content-type": "application/json" }),
+            body: JSON.stringify({ message: "build more" }),
+        });
+        expect(response.status).toBe(202);
+    });
+
+    it("keeps guest- names for demo accounts", async () => {
+        const response = await fetch(`${baseUrl}/api/v1/signup`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ username: "guest-1234", password: "longenough" }),
+        });
+        expect(response.status).toBe(400);
     });
 });

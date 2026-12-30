@@ -11,6 +11,8 @@ declare global {
     namespace Express {
         interface Request {
             userId?: string;
+            // a guest from "Try the demo", limited to a few projects and prompts
+            isDemo?: boolean;
         }
     }
 }
@@ -29,6 +31,7 @@ export function authenticate(req: Request, res: Response, next: NextFunction) {
         const payload = jwt.verify(token, jwtSecret, { algorithms: ["HS256"] });
         if (typeof payload === "string" || !payload.sub) throw new Error("invalid token");
         req.userId = payload.sub;
+        req.isDemo = payload.demo === true;
         next();
     } catch {
         res.status(401).json({ error: "authentication required" });

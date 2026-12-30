@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 export const authSchema = z.object({
-    username: z.string().min(1, "name is required"),
+    username: z.string().min(1, "name is required")
+        .refine((name) => !name.startsWith("guest-"), "names starting with guest- are for demo accounts"),
     password: z.string().min(7, "minimum seven characters"),
 });
 
