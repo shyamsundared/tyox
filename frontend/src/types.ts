@@ -2,9 +2,13 @@ export type { FileChange, FileContentResponse, ProjectFile, ProjectFilesResponse
 
 export type Account = { id: string; username: string };
 
+import type { TaskInfo } from "../../shared/agent-events";
 export type { TaskInfo } from "../../shared/agent-events";
 
-export type ChatMessage = { role: "user" | "assistant"; content: string };
+// a chat bubble, or the checklist of a request that was split into tasks
+export type ChatMessage =
+  | { role: "user" | "assistant"; content: string }
+  | { role: "plan"; tasks: TaskInfo[] };
 
 export type PendingQuestion = { conversation_id: string; call_id: string; question: string };
 

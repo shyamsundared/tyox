@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ChatMessage, PendingQuestion } from "../types";
+import { TaskList } from "./TaskList";
 
 type Props = {
   className: string;
@@ -36,7 +37,9 @@ export function ChatPanel({ className, messages, pending, busy, status, onSend }
             <p className="mt-1 text-muted">Describe a feature or ask for a change.</p>
           </div>
         )}
-        {messages.map((message, index) => (
+        {messages.map((message, index) => message.role === "plan" ? (
+          <TaskList key={index} tasks={message.tasks} />
+        ) : (
           <p
             key={index}
             className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-4 py-2 ${message.role === "user" ? "self-end bg-line text-ink" : "self-start border border-line bg-offwhite text-ink"}`}

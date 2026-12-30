@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AgentClientEvent } from "../../../shared/agent-events";
 import { ApiError, clearSession, getJson, postJson, watchRun } from "../api";
-import type { Account, ChatMessage, HistoryEntry, PendingQuestion, Project } from "../types";
+import type { Account, ChatMessage, HistoryEntry, PendingQuestion, Project, TaskInfo } from "../types";
 import { ChatPanel } from "./ChatPanel";
 import { PreviewPanel } from "./PreviewPanel";
 import { Sidebar } from "./Sidebar";
@@ -10,6 +10,15 @@ type Props = {
   account: Account;
   onSignOut: (expired: boolean) => void;
 };
+
+// every plan event carries the whole list, so update the checklist that has the same tasks
+// in place, or add it when it's the first event of a new plan
+function withPlan(messages: ChatMessage[], tasks: TaskInfo[]): ChatMessage[] {
+  const firstId = tasks[0]?.id;
+  const index = messages.findLastIndex((message) => message.role === "plan" && message.tasks[0]?.id === firstId);
+  if (index === -1) return [...messages, { role: "plan", tasks }];
+  return messages.map((message, position) => (position === index ? { role: "plan", tasks } : message));
+}
 
 export function Workspace({ account, onSignOut }: Props) {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -107,6 +116,11 @@ export function Workspace({ account, onSignOut }: Props) {
         setProjects((current) => current.map((project) => (
           project.id === runProjectId ? { ...project, previewUrl: event.data.url } : project
         )));
+        break;
+      case "plan":
+        setMessages((current) => withPlan(current, event.data.tasks));
+        // a finished task changed the files
+        setFilesVersion((version) => version + 1);
         break;
       case "question":
         setMessages((current) => [...current, { role: "assistant", content: event.data.question }]);
